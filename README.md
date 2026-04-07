@@ -1,0 +1,182 @@
+# Quantum Chat
+
+P2P szyfrowany czat z **ceremonią papierowego klucza**. Bez serwerów, bez
+kont, bez numerów telefonu, bez tracking-u. Prosty czat tekstowy w duchu
+pierwotnego internetu.
+
+> ⚠ kod amatorski, nie audytowany kryptograficznie. **nie używaj w sytuacjach,
+> gdzie od poufności zależy czyjeś życie**.
+
+## Filozofia
+
+- **Zero serwerów do zaufania.** Aplikacja używa publicznych Nostr relayów
+  jako "głupich rur" — relay widzi tylko zaszyfrowane bloby z anonimowym
+  tagiem grupy. Możesz w każdej chwili podmienić listę relayów na swoje
+  własne lub na inne publiczne.
+- **Wymiana kluczy offline.** Klucze są generowane lokalnie, drukowane na
+  jednej kartce A4 z liniami do rozdarcia. Wymiana kluczy odbywa się
+  fizycznie: spotykasz się, rozdzieracie kartkę, każdy bierze swój skrawek.
+  Nigdy żaden klucz prywatny nie wędruje przez sieć.
+- **Skrawek = pełny dostęp.** Twój skrawek pozwala ci kryptograficznie
+  autoryzować się jako jeden z N uczestników i odszyfrować wiadomości
+  pozostałych. Zniszczenie skrawka = bezpowrotna utrata dostępu.
+- **PWA, brak store-ów.** Jeden kod, działa w przeglądarce na desktopie i
+  mobilnie po dodaniu do ekranu. Żaden Apple/Google nie musi cię akceptować.
+
+## Quickstart
+
+```bash
+npm install
+npm run dev          # http://localhost:5173
+npm run build
+npm run preview
+npm test             # uruchamia testy crypto + transport mock
+```
+
+Aby kamera (skanowanie QR) działała na urządzeniu mobilnym, hostuj wersję
+zbudowaną pod HTTPS (np. Cloudflare Pages, Vercel, własny serwer z certyfikatem).
+
+### Pierwszy czat
+
+1. Otwórz aplikację → **+ nowy czat**
+2. Liczba uczestników → wpisz sluggi (np. `alice`, `bob`) → wybierz relaye
+3. Aplikacja wygeneruje klucze i pokaże podgląd kartki A4
+4. **Drukuj** lub **eksportuj PDF**. Klucze pozostałych uczestników żyją tylko
+   w pamięci tej karty — jak zamkniesz zakładkę bez wydruku, są stracone
+5. Wybierz swój slot → wejdź do czatu
+6. Spotkaj się fizycznie z resztą, rozetnijcie kartkę, każdy zeskanuje QR ze
+   swojego skrawka przez **Importuj skrawek**
+
+## Schemat protokołu
+
+### Manifest grupy
+
+Kanonicznie zserializowany JSON, którego hash blake2b daje deterministyczny
+`groupId`. Manifest jest **immutable** — każdy uczestnik ma kopię na swoim
+skrawku, więc mapa `slug → klucz publiczny` jest niepodszywalna.
+
+```json
+{
+  "v": 1,
+  "createdAt": 1712534400,
+  "participants": [
+    { "slug": "alice", "edPub": "base32...", "xPub": "base32..." },
+    { "slug": "bob",   "edPub": "base32...", "xPub": "base32..." }
+  ],
+  "relays": ["wss://relay.damus.io", "wss://nos.lol"]
+}
+```
+
+- `participants` posortowane alfabetycznie po `slug`
+- `groupId = hex(blake2b(canonicalJSON(manifest), 32))`
+- `topicHex = hex(blake2b(groupId || "topic", 16))`
+
+### Skrawek (zawartość QR)
+
+```json
+{
+  "v": 1,
+  "kind": "quantum-shard",
+  "groupId": "hex...",
+  "mySlug": "alice",
+  "mySeed": "base32 32B",
+  "manifest": { ... pełny manifest ... }
+}
+```
+
+`mySeed` to 32 bajty. Para kluczy Ed25519 (sig) i X25519 (kem) jest z niego
+deterministycznie wyprowadzona przez `blake2b(seed || "ed")` i `blake2b(seed || "kem")`.
+
+### Pakiet wiadomości
+
+Publikowany jako Nostr `kind 20000` (ephemeral), `tag ["t", topicHex]`,
+`content` = base64 z poniższego JSON-a, `pubkey` = świeżo wygenerowany per
+wiadomość (relay nie widzi powiązań nadawcy).
+
+```json
+{
+  "v": 1,
+  "gid": "hex...",
+  "ts": 1712534567890,
+  "nonce": "hex 16B",
+  "ephX": "base32 32B",
+  "bodyNonce": "base32 24B",
+  "recipients": [
+    { "slug": "bob", "ek": "base32..." }
+  ],
+  "ct": "base32...",
+  "fromSlug": "alice",
+  "sig": "base32 64B"
+}
+```
+
+Algorytm szyfrowania:
+
+1. `K = randomBytes(32)`, `bodyNonce = randomBytes(24)`
+2. `ct = XChaCha20Poly1305(K, bodyNonce).encrypt(utf8(plaintext))`
+3. Generujemy świeżą efemeralną parę X25519
+4. Dla każdego odbiorcy `r ≠ sender`:
+   - `shared = x25519(eph.xPriv, r.xPub)`
+   - `wrapKey = blake2b(shared || "quantum-wrap-v1", 32)`
+   - `headerNonce = blake2b(ephX || r.xPub, 24)` (deterministyczny — wrapKey
+     jest już unikalny przez ephemeral)
+   - `ek = XChaCha20Poly1305(wrapKey, headerNonce).encrypt(K)`
+5. `sig = Ed25519.sign(blake2b(canonicalJSON(packet bez sig), 32), senderEdPriv)`
+
+## Model zagrożeń
+
+| Co chronimy | Jak |
+|---|---|
+| Poufność treści | XChaCha20-Poly1305 z kluczem ephemeral, szyfrowanym ECDH per odbiorca |
+| Integralność | AEAD + Ed25519 podpis nadawcy nad blake2b kanonicznego JSON-a pakietu |
+| Autoryzacja | Slug nadawcy weryfikowany przez immutable manifest grupy |
+| Anonimowość nadawcy względem relayu | Świeży Nostr keypair per wiadomość |
+| Anty-replay | Lokalna baza nonce + walidacja świeżości `ts` |
+
+| Czego **nie** chronimy | Powód |
+|---|---|
+| Metadanych czasowych | Relay widzi czas opublikowania pakietów z danego topicu |
+| Faktu komunikacji | Sam fakt subskrypcji topicu jest widoczny dla relayu |
+| Korelacji topicu między relayami | Globalny pasywny adwersarz może łączyć ten sam `topicHex` na wielu relayach |
+| Forward secrecy | Klucze są długoterminowe. Mitygacja: skrawek jest fizyczny, można go zniszczyć |
+| Kompromitacji urządzenia | Malware na twoim laptopie ma dostęp do twojego seedu i historii — opcjonalnie ustaw lokalne hasło |
+| Zniszczenia/zgubienia skrawka | To jest cecha, nie błąd: tracisz dostęp i nie ma żadnego "reset password" |
+
+## Świadome ograniczenia MVP
+
+- **brak forward secrecy** — kompromitacja seeda = odszyfrowanie całej historii
+- **brak multi-device sync** — drugi import skrawka = tylko nowe wiadomości
+- **brak offline storage** — kind 20000 jest ephemeral, obie strony muszą być
+  online jednocześnie. To jest celowe ("no servers store your data")
+- **tylko tekst** — żadnych załączników, edycji, reakcji
+- **brak push notifications** — wymagałyby FCM/APNs (Google/Apple)
+- **brak fingerprintów out-of-band** — można dodać w przyszłej wersji
+- **max 12 osób w grupie** — limit kartki A4
+- **kod amatorski, nie audytowany**
+
+## Testy
+
+```bash
+npm test
+```
+
+Pokrycie:
+- `crypto/encoding.test.ts` — kanoniczna serializacja, base32/hex roundtrip
+- `crypto/keys.test.ts` — deterministyczne wyprowadzenie z seeda
+- `crypto/manifest.test.ts` — niezależność `groupId` od kolejności wejścia
+- `crypto/envelope.test.ts` — pełna ścieżka encrypt → publish → decrypt; ataki
+  na sig, ct, group_id, próby odszyfrowania spoza grupy
+- `transport/nostr.mock.test.ts` — end-to-end przez in-process bus
+
+### Test manualny end-to-end
+
+1. `npm run dev` → otwórz w Chrome (normal) i Chrome (incognito) — niezależne IndexedDB
+2. Karta 1: Nowy czat → 2 osoby `alice`/`bob` → eksport PDF
+3. Karta 1: wybierz slot `alice` → wejście do czatu
+4. Otwórz PDF, zrób screenshot QR slotu `bob`
+5. Karta 2: Importuj skrawek → wklej JSON / zeskanuj kamerą
+6. Wymień parę wiadomości w obie strony
+
+## Licencja
+
+MIT lub WTFPL — wybierz co wolisz. Kod jest na świat.

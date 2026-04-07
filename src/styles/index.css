@@ -1,0 +1,67 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: #39ff14;
+    color: #0a0a0a;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center px-4 py-2 border border-terminal-border bg-terminal-panel text-terminal-fg hover:border-terminal-accent hover:text-terminal-accent transition-colors font-mono text-sm uppercase tracking-wider disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  .btn-primary {
+    @apply border-terminal-accent text-terminal-accent;
+  }
+  .btn-danger {
+    @apply hover:border-terminal-err hover:text-terminal-err;
+  }
+  .input {
+    @apply w-full bg-terminal-bg border border-terminal-border px-3 py-2 font-mono text-sm text-terminal-fg focus:outline-none focus:border-terminal-accent;
+  }
+  .panel {
+    @apply bg-terminal-panel border border-terminal-border;
+  }
+}
+
+/* Print: only the paper sheet visible */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+  body {
+    background: white !important;
+    color: black !important;
+  }
+  body * {
+    visibility: hidden;
+  }
+  .paper-sheet,
+  .paper-sheet * {
+    visibility: visible;
+  }
+  .paper-sheet {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    background: white !important;
+    color: black !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
