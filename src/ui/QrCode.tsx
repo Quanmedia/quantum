@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 
 type Props = {
@@ -8,33 +8,46 @@ type Props = {
   className?: string;
 };
 
-// Always render the QR at a high internal pixel resolution so the source
-// canvas buffer stays crisp regardless of how small the on-screen layout
-// is. html2canvas (used for PDF export) reads the canvas's internal buffer,
-// not its CSS box, so a high-res internal buffer produces sharp printable
-// QR codes. We then CSS-scale the canvas down to the requested layout size.
+// Render the QR into a high-resolution PNG data URL and display it via
+// an <img> tag. <img> width/height attributes consistently control the
+// display box across browsers, while the underlying PNG keeps a 1024px
+// pixel buffer so html2canvas (used for PDF export) and on-screen scaling
+// stay crisp.
 const INTERNAL_SIZE = 1024;
 
 export function QrCode({ value, size = 256, errorCorrection = "M", className }: Props) {
-  const ref = useRef<HTMLCanvasElement>(null);
+  const [dataUrl, setDataUrl] = useState<string>("");
 
   useEffect(() => {
-    if (!ref.current) return;
-    QRCode.toCanvas(ref.current, value, {
+    let cancelled = false;
+    QRCode.toDataURL(value, {
       width: INTERNAL_SIZE,
       margin: 4,
       errorCorrectionLevel: errorCorrection,
       color: { dark: "#000000", light: "#ffffff" },
-    }).catch(() => undefined);
+    })
+      .then((url) => {
+        if (!cancelled) setDataUrl(url);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [value, errorCorrection]);
 
   return (
-    <canvas
-      ref={ref}
+    <img
+      src={dataUrl}
+      alt="qr"
+      width={size}
+      height={size}
       className={className}
-      width={INTERNAL_SIZE}
-      height={INTERNAL_SIZE}
-      style={{ width: size, height: size, imageRendering: "pixelated" }}
+      style={{
+        width: size,
+        height: size,
+        imageRendering: "pixelated",
+        display: "block",
+      }}
     />
   );
 }
