@@ -1,15 +1,19 @@
 import { useEffect } from "react";
-import { Routes, Route, Link, useLocation } from "react-router-dom";
+import { Routes, Route, Link, useLocation, useNavigate } from "react-router-dom";
 import { Home } from "./routes/Home";
 import { NewChat } from "./routes/NewChat";
 import { ImportShard } from "./routes/ImportShard";
 import { Chat } from "./routes/Chat";
 import { Settings } from "./routes/Settings";
 import { useAppStore } from "./state/store";
+import { takePendingShardFromLocation } from "./crypto/shardUrl";
 
 export default function App() {
   const init = useAppStore((s) => s.init);
+  const importShard = useAppStore((s) => s.importShard);
+  const initialized = useAppStore((s) => s.initialized);
   const location = useLocation();
+  const navigate = useNavigate();
 
   useEffect(() => {
     init().catch((err) => {
@@ -17,9 +21,33 @@ export default function App() {
     });
   }, [init]);
 
+  // Auto-import shard from URL fragment (#s=...). Triggered by scanning a
+  // shard QR with the native phone camera, which opens the app via a
+  // deep-link URL. We wait for the store to be initialized before importing
+  // so listChats / openChat have a working transport.
+  useEffect(() => {
+    if (!initialized) return;
+    const pending = takePendingShardFromLocation();
+    if (!pending) return;
+    pending.clear();
+    importShard(pending.payload)
+      .then((groupId) => {
+        navigate(`/chat/${groupId}`, { replace: true });
+      })
+      .catch((err) => {
+        console.error("auto-import shard failed:", err);
+        alert("nie udało się zaimportować skrawka z URL: " + (err?.message ?? err));
+      });
+  }, [initialized, importShard, navigate]);
+
+  // The chat route uses an internal scroll container (messages list) and a
+  // fixed bottom input bar. Every other route is normal-flow content that
+  // should scroll the whole page when it overflows.
+  const isChatRoute = location.pathname.startsWith("/chat/");
+
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="border-b border-terminal-border px-4 py-3 flex items-center justify-between no-print">
+    <div className="h-full flex flex-col">
+      <header className="border-b border-terminal-border px-4 py-3 flex items-center justify-between no-print shrink-0">
         <Link to="/" className="text-terminal-accent font-bold uppercase tracking-widest">
           ▣ quantum
         </Link>
@@ -41,7 +69,11 @@ export default function App() {
         </nav>
       </header>
 
-      <main className="flex-1 flex flex-col">
+      <main
+        className={`flex-1 flex flex-col min-h-0 ${
+          isChatRoute ? "overflow-hidden" : "overflow-y-auto"
+        }`}
+      >
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/new" element={<NewChat />} />

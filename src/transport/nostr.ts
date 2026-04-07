@@ -58,23 +58,40 @@ export class NostrTransport {
       } as any,
       sk,
     );
-    await Promise.any(this.pool.publish(this.relays, event)).catch(() => {
-      // jeśli żaden relay nie przyjął - cicho ignorujemy, UI pokaże status
-    });
+    // pool.publish returns one Promise per relay. We need at least ONE
+    // relay to accept; otherwise the message is lost. If they all reject,
+    // surface a real error so the caller can show it in the UI instead of
+    // silently dropping the message.
+    const results = await Promise.allSettled(this.pool.publish(this.relays, event));
+    const successes = results.filter((r) => r.status === "fulfilled");
+    if (successes.length === 0) {
+      const reasons = results
+        .map((r) => (r.status === "rejected" ? String(r.reason) : ""))
+        .filter(Boolean)
+        .join("; ");
+      throw new Error(`no relay accepted the message: ${reasons || "all rejected"}`);
+    }
   }
 
   subscribe(topicHex: string, onEvent: (e: IncomingEnvelope) => void): () => void {
     if (this.subs.has(topicHex)) this.subs.get(topicHex)!();
 
+    // nostr-tools v2 subscribeMany takes a SINGLE Filter object, not an
+    // array. Passing an array silently breaks matching: the filter is
+    // never satisfied and no events are delivered. This was the cause of
+    // "two users joined but messages do not flow".
+    //
+    // Also: do NOT set `since` here. For ephemeral kinds (20000-29999)
+    // relays do not store events, so a `since` filter makes some
+    // implementations treat the subscription as a one-shot historical
+    // query that returns nothing and closes. We want a long-lived
+    // streaming subscription that picks up future events.
     const sub = this.pool.subscribeMany(
       this.relays,
-      [
-        {
-          kinds: [KIND_QUANTUM],
-          "#t": [topicHex],
-          since: Math.floor(Date.now() / 1000) - 60,
-        },
-      ] as any,
+      {
+        kinds: [KIND_QUANTUM],
+        "#t": [topicHex],
+      },
       {
         onevent: (ev: NostrEvent) => {
           try {

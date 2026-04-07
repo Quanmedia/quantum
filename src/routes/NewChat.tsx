@@ -7,6 +7,7 @@ import { PaperSheet } from "@/paper/PaperSheet";
 import { exportElementToPdf } from "@/paper/pdfExport";
 import { validateSlug } from "@/crypto/manifest";
 import { DEFAULT_RELAYS } from "@/transport/relays";
+import { randomSlugs } from "@/data/slugPool";
 
 type Step = 1 | 2 | 3 | 4;
 
@@ -17,7 +18,7 @@ export function NewChat() {
 
   const [step, setStep] = useState<Step>(1);
   const [count, setCount] = useState(2);
-  const [slugs, setSlugs] = useState<string[]>(["alice", "bob"]);
+  const [slugs, setSlugs] = useState<string[]>(() => randomSlugs(2));
   const [relaysText, setRelaysText] = useState(DEFAULT_RELAYS.join("\n"));
   const [gen, setGen] = useState<GenerationResult | null>(null);
   const [chosenSlug, setChosenSlug] = useState<string | null>(null);
@@ -28,9 +29,18 @@ export function NewChat() {
     const clamped = Math.max(2, Math.min(12, n));
     setCount(clamped);
     const next = [...slugs];
-    while (next.length < clamped) next.push(`slot${next.length + 1}`);
-    while (next.length > clamped) next.pop();
+    if (clamped > next.length) {
+      // dolosuj brakujące, omijając już użyte
+      const extras = randomSlugs(clamped - next.length, next);
+      next.push(...extras);
+    } else {
+      while (next.length > clamped) next.pop();
+    }
     setSlugs(next);
+  }
+
+  function rerollSlugs() {
+    setSlugs(randomSlugs(count));
   }
 
   function setSlug(i: number, value: string) {
@@ -125,10 +135,15 @@ export function NewChat() {
                 label={`slot ${i + 1}`}
                 value={s}
                 onChange={(e) => setSlug(i, e.target.value)}
-                placeholder="alice"
+                placeholder="kapibara"
                 maxLength={32}
               />
             ))}
+          </div>
+          <div className="flex justify-end">
+            <Button onClick={rerollSlugs} className="text-xs">
+              ↻ wylosuj ponownie
+            </Button>
           </div>
 
           <div>

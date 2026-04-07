@@ -15,15 +15,18 @@ export default {
         ],
       },
       colors: {
+        // Libertarian palette: pure black + Gadsden yellow.
+        // The "terminal-" prefix is kept so we don't have to rename
+        // every Tailwind class in the codebase.
         terminal: {
-          bg: "#0a0a0a",
-          panel: "#111111",
-          border: "#1f1f1f",
-          dim: "#3a3a3a",
-          fg: "#d4d4d4",
-          accent: "#39ff14",
-          warn: "#ffb000",
-          err: "#ff3b30",
+          bg: "#0a0a0a", // near-black background
+          panel: "#141207", // very dark warm panel
+          border: "#3a3000", // dark mustard border
+          dim: "#7a6a1a", // muted yellow for secondary text
+          fg: "#f4e3a1", // cream foreground (pleasant on black)
+          accent: "#ffd60a", // libertarian / Gadsden yellow
+          warn: "#ff8c00", // orange (distinct from accent)
+          err: "#ff3b30", // red
         },
       },
     },
