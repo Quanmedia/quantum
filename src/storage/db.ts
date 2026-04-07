@@ -21,10 +21,15 @@ export type StoredMessage = {
   direction: "in" | "out";
 };
 
-const chatsStore: UseStore = createStore("quantum", "chats");
-const messagesStore: UseStore = createStore("quantum", "messages");
-const seenNoncesStore: UseStore = createStore("quantum", "seen-nonces");
-const settingsStore: UseStore = createStore("quantum", "settings");
+// idb-keyval limitation: each createStore call must use a unique database
+// name. Calling createStore("quantum", "chats") then createStore("quantum",
+// "messages") opens DB v1 (with the "chats" store) twice — the second call
+// gets a handle that has no "messages" store, and any transaction throws
+// NotFoundError. Fix by giving each logical store its own database.
+const chatsStore: UseStore = createStore("quantum-chats", "kv");
+const messagesStore: UseStore = createStore("quantum-messages", "kv");
+const seenNoncesStore: UseStore = createStore("quantum-nonces", "kv");
+const settingsStore: UseStore = createStore("quantum-settings", "kv");
 
 // ---------- chats ----------
 
