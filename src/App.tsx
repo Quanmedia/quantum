@@ -12,7 +12,9 @@ export default function App() {
   const location = useLocation();
 
   useEffect(() => {
-    init();
+    init().catch((err) => {
+      console.error("init failed:", err);
+    });
   }, [init]);
 
   return (

@@ -1,10 +1,15 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useAppStore } from "@/state/store";
 import { Button } from "@/ui/components/Button";
 
 export function Home() {
-  const chats = useAppStore((s) => Object.values(s.chats));
-  const sorted = chats.sort((a, b) => b.chat.createdAt - a.chat.createdAt);
+  const chatsMap = useAppStore((s) => s.chats);
+  const sorted = useMemo(
+    () =>
+      Object.values(chatsMap).sort((a, b) => b.chat.createdAt - a.chat.createdAt),
+    [chatsMap],
+  );
 
   return (
     <div className="p-4 max-w-2xl w-full mx-auto flex flex-col gap-4">
