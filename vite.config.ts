@@ -4,6 +4,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import path from "node:path";
 
 export default defineConfig({
+  base: process.env.VITE_BASE_URL || "/",
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
@@ -21,7 +22,8 @@ export default defineConfig({
         theme_color: "#0a0a0a",
         background_color: "#0a0a0a",
         display: "standalone",
-        start_url: "/",
+        start_url: process.env.VITE_BASE_URL || "/",
+        scope: process.env.VITE_BASE_URL || "/",
         icons: [
           {
             src: "icon-192.png",
