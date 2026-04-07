@@ -1,0 +1,64 @@
+import { Link } from "react-router-dom";
+import { useAppStore } from "@/state/store";
+import { Button } from "@/ui/components/Button";
+
+export function Home() {
+  const chats = useAppStore((s) => Object.values(s.chats));
+  const sorted = chats.sort((a, b) => b.chat.createdAt - a.chat.createdAt);
+
+  return (
+    <div className="p-4 max-w-2xl w-full mx-auto flex flex-col gap-4">
+      <div className="flex gap-2">
+        <Link to="/new" className="flex-1">
+          <Button variant="primary" className="w-full">
+            + nowy czat
+          </Button>
+        </Link>
+        <Link to="/import" className="flex-1">
+          <Button className="w-full">⌖ importuj skrawek</Button>
+        </Link>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        {sorted.length === 0 && (
+          <div className="panel p-6 text-center text-terminal-dim text-sm">
+            brak czatów. utwórz nowy lub zaimportuj skrawek z papierowej kartki.
+          </div>
+        )}
+        {sorted.map(({ chat, messages }) => {
+          const last = messages[messages.length - 1];
+          return (
+            <Link
+              to={`/chat/${chat.groupId}`}
+              key={chat.groupId}
+              className="panel p-3 hover:border-terminal-accent transition-colors block"
+            >
+              <div className="flex justify-between items-start">
+                <div className="flex-1 min-w-0">
+                  <div className="text-terminal-accent font-bold">
+                    @{chat.mySlug}{" "}
+                    <span className="text-terminal-dim text-xs">
+                      · {chat.manifest.participants.length} osób
+                    </span>
+                  </div>
+                  <div className="text-xs text-terminal-dim font-mono truncate">
+                    {chat.groupId.slice(0, 24)}…
+                  </div>
+                  {last && (
+                    <div className="text-xs text-terminal-fg/80 truncate mt-1">
+                      <span className="text-terminal-dim">@{last.fromSlug}:</span> {last.text}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+
+      <div className="text-[10px] text-terminal-dim text-center mt-4">
+        wszystko lokalnie · klucze nigdy nie opuszczają urządzenia · bez kont
+      </div>
+    </div>
+  );
+}

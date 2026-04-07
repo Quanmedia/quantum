@@ -1,0 +1,212 @@
+import { useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAppStore, type GenerationResult } from "@/state/store";
+import { Button } from "@/ui/components/Button";
+import { Input } from "@/ui/components/Input";
+import { PaperSheet } from "@/paper/PaperSheet";
+import { exportElementToPdf } from "@/paper/pdfExport";
+import { validateSlug } from "@/crypto/manifest";
+import { DEFAULT_RELAYS } from "@/transport/relays";
+
+type Step = 1 | 2 | 3 | 4;
+
+export function NewChat() {
+  const navigate = useNavigate();
+  const createGroup = useAppStore((s) => s.createGroup);
+  const importShard = useAppStore((s) => s.importShard);
+
+  const [step, setStep] = useState<Step>(1);
+  const [count, setCount] = useState(2);
+  const [slugs, setSlugs] = useState<string[]>(["alice", "bob"]);
+  const [relaysText, setRelaysText] = useState(DEFAULT_RELAYS.join("\n"));
+  const [gen, setGen] = useState<GenerationResult | null>(null);
+  const [chosenSlug, setChosenSlug] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
+
+  function updateCount(n: number) {
+    const clamped = Math.max(2, Math.min(12, n));
+    setCount(clamped);
+    const next = [...slugs];
+    while (next.length < clamped) next.push(`slot${next.length + 1}`);
+    while (next.length > clamped) next.pop();
+    setSlugs(next);
+  }
+
+  function setSlug(i: number, value: string) {
+    const next = [...slugs];
+    next[i] = value.toLowerCase().replace(/[^a-z0-9_-]/g, "");
+    setSlugs(next);
+  }
+
+  function generate() {
+    const allValid = slugs.every(validateSlug);
+    if (!allValid) {
+      alert("każdy slug musi pasować do [a-z0-9_-]{2,32}");
+      return;
+    }
+    if (new Set(slugs).size !== slugs.length) {
+      alert("sluggi muszą być unikalne");
+      return;
+    }
+    const relays = relaysText
+      .split(/\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (relays.length === 0) {
+      alert("podaj minimum jeden relay");
+      return;
+    }
+    const result = createGroup(slugs, relays);
+    setGen(result);
+    setStep(3);
+  }
+
+  async function downloadPdf() {
+    if (!sheetRef.current) return;
+    setBusy(true);
+    try {
+      await exportElementToPdf(sheetRef.current, `quantum-${gen!.groupId.slice(0, 8)}.pdf`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function joinAsSlot() {
+    if (!gen || !chosenSlug) return;
+    setBusy(true);
+    try {
+      const shard = gen.shards.find((s) => s.mySlug === chosenSlug)!;
+      const groupId = await importShard(shard);
+      navigate(`/chat/${groupId}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="p-4 max-w-3xl w-full mx-auto flex flex-col gap-4">
+      <div className="text-xs uppercase tracking-wider text-terminal-dim no-print">
+        krok {step}/4
+      </div>
+
+      {step === 1 && (
+        <div className="panel p-6 flex flex-col gap-4 no-print">
+          <h2 className="text-terminal-accent uppercase tracking-wider">ile osób w grupie?</h2>
+          <Input
+            type="number"
+            min={2}
+            max={12}
+            value={count}
+            onChange={(e) => updateCount(parseInt(e.target.value || "2", 10))}
+          />
+          <div className="text-xs text-terminal-dim">
+            2 = czat dwuosobowy. max 12 (limit kartki A4).
+          </div>
+          <div className="flex justify-end">
+            <Button variant="primary" onClick={() => setStep(2)}>
+              dalej →
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="panel p-6 flex flex-col gap-4 no-print">
+          <h2 className="text-terminal-accent uppercase tracking-wider">sluggi uczestników</h2>
+          <div className="text-xs text-terminal-dim">
+            slug jest publicznym identyfikatorem w grupie i jest kryptograficznie powiązany z
+            kluczami przez immutable manifest grupy. nie da się go podszyć.
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {slugs.map((s, i) => (
+              <Input
+                key={i}
+                label={`slot ${i + 1}`}
+                value={s}
+                onChange={(e) => setSlug(i, e.target.value)}
+                placeholder="alice"
+                maxLength={32}
+              />
+            ))}
+          </div>
+
+          <div>
+            <div className="text-xs uppercase tracking-wider text-terminal-dim mb-1">
+              relaye nostr (jeden na linię)
+            </div>
+            <textarea
+              className="input min-h-32 w-full"
+              value={relaysText}
+              onChange={(e) => setRelaysText(e.target.value)}
+            />
+          </div>
+
+          <div className="flex justify-between">
+            <Button onClick={() => setStep(1)}>← wstecz</Button>
+            <Button variant="primary" onClick={generate}>
+              generuj klucze →
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {step === 3 && gen && (
+        <div className="flex flex-col gap-4">
+          <div className="panel p-4 border-terminal-warn no-print">
+            <div className="text-terminal-warn uppercase tracking-wider text-sm">
+              ⚠ klucze istnieją tylko w pamięci tej karty
+            </div>
+            <div className="text-xs text-terminal-dim mt-1">
+              wydrukuj kartkę albo eksportuj do PDF zanim zamkniesz tę zakładkę.
+              po opuszczeniu kroku 4 jedynie twój slot zostanie zapisany — pozostałe seedy
+              znikną na zawsze.
+            </div>
+          </div>
+
+          <div className="flex gap-2 no-print">
+            <Button onClick={() => window.print()}>⎙ drukuj</Button>
+            <Button onClick={downloadPdf} disabled={busy}>
+              {busy ? "..." : "↓ eksport PDF"}
+            </Button>
+            <div className="flex-1" />
+            <Button variant="primary" onClick={() => setStep(4)}>
+              dalej →
+            </Button>
+          </div>
+
+          <div ref={sheetRef}>
+            <PaperSheet shards={gen.shards} />
+          </div>
+        </div>
+      )}
+
+      {step === 4 && gen && (
+        <div className="panel p-6 flex flex-col gap-4 no-print">
+          <h2 className="text-terminal-accent uppercase tracking-wider">który slot jest twój?</h2>
+          <div className="text-xs text-terminal-dim">
+            zachowamy lokalnie tylko ten jeden seed. pozostałe są na wydrukowanej kartce —
+            rozdaj je fizycznie pozostałym uczestnikom.
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {gen.shards.map((s) => (
+              <button
+                key={s.mySlug}
+                onClick={() => setChosenSlug(s.mySlug)}
+                className={`btn ${chosenSlug === s.mySlug ? "btn-primary" : ""}`}
+              >
+                @{s.mySlug}
+              </button>
+            ))}
+          </div>
+          <div className="flex justify-between">
+            <Button onClick={() => setStep(3)}>← wstecz</Button>
+            <Button variant="primary" disabled={!chosenSlug || busy} onClick={joinAsSlot}>
+              {busy ? "..." : "wejdź do czatu →"}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
