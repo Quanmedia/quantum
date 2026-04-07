@@ -56,8 +56,8 @@ export function Chat() {
   }
 
   return (
-    <div className="flex flex-col flex-1 max-w-3xl w-full mx-auto">
-      <div className="border-b border-terminal-border px-4 py-2 flex items-center justify-between no-print">
+    <div className="flex flex-col flex-1 min-h-0 max-w-3xl w-full mx-auto">
+      <div className="border-b border-terminal-border px-4 py-2 flex items-center justify-between no-print shrink-0">
         <div className="min-w-0">
           <div className="text-terminal-accent text-sm">
             @{chat.mySlug}{" "}
@@ -103,7 +103,7 @@ export function Chat() {
         </div>
       )}
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-1">
         {sortedMessages.length === 0 && (
           <div className="text-center text-terminal-dim text-sm py-8">
             brak wiadomości. ta konwersacja jest w pełni szyfrowana end-to-end.
@@ -134,7 +134,11 @@ export function Chat() {
         })}
       </div>
 
-      <form onSubmit={onSend} className="border-t border-terminal-border p-2 flex gap-2 no-print">
+      <form
+        onSubmit={onSend}
+        className="border-t border-terminal-border p-2 flex gap-2 no-print shrink-0"
+        style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
+      >
         <textarea
           className="input flex-1 min-h-10 max-h-32 resize-none"
           placeholder="napisz wiadomość…"

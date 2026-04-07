@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAppStore, type ShardPayload } from "@/state/store";
 import { Button } from "@/ui/components/Button";
 import { QrScanner } from "@/ui/QrScanner";
+import { parseShardFromText } from "@/crypto/shardUrl";
 
 type Mode = "scan" | "paste";
 
@@ -18,16 +19,13 @@ export function ImportShard() {
 
   function tryParse(text: string) {
     setError(null);
-    try {
-      const obj = JSON.parse(text) as ShardPayload;
-      if (obj.kind !== "quantum-shard" || obj.v !== 1) {
-        throw new Error("nie wygląda na quantum-shard");
-      }
-      setPreview(obj);
-    } catch (e: any) {
-      setError(e?.message ?? "błąd parsowania");
+    const obj = parseShardFromText(text);
+    if (!obj) {
+      setError("nie wygląda na quantum-shard (oczekuję URL #s=… albo JSON)");
       setPreview(null);
+      return;
     }
+    setPreview(obj);
   }
 
   async function confirm() {

@@ -19,7 +19,7 @@ export default defineConfig({
         name: "Quantum Chat",
         short_name: "Quantum",
         description: "P2P encrypted paper-key chat",
-        theme_color: "#0a0a0a",
+        theme_color: "#ffd60a",
         background_color: "#0a0a0a",
         display: "standalone",
         start_url: process.env.VITE_BASE_URL || "/",

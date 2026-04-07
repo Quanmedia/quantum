@@ -1,4 +1,5 @@
 import { QrCode } from "@/ui/QrCode";
+import { buildShardUrl } from "@/crypto/shardUrl";
 import type { ShardPayload } from "@/state/store";
 
 type Props = {
@@ -15,7 +16,12 @@ type Props = {
  *  - skróty group_id i wersji
  */
 export function ShardCard({ shard, index, total }: Props) {
-  const json = JSON.stringify(shard);
+  // Encode shard as a URL pointing back to the deployed app with the
+  // payload in the URL fragment. Scanning this with any QR reader
+  // (including the native phone camera) opens the chat directly with the
+  // user already imported into their slot. Fragment data never reaches
+  // the static-file host.
+  const shardUrl = buildShardUrl(shard);
   const others = shard.manifest.participants
     .filter((p) => p.slug !== shard.mySlug)
     .map((p) => p.slug);
@@ -36,7 +42,7 @@ export function ShardCard({ shard, index, total }: Props) {
 
       <div className="flex justify-center">
         {/* Q = 25% recovery — paper can be torn, smudged, partially folded */}
-        <QrCode value={json} size={200} errorCorrection="Q" />
+        <QrCode value={shardUrl} size={200} errorCorrection="Q" />
       </div>
 
       <div className="text-[8px] font-mono break-all leading-tight">

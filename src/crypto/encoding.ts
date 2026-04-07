@@ -121,3 +121,15 @@ export function utf8ToBytes(s: string): Uint8Array {
 export function bytesToUtf8(b: Uint8Array): string {
   return new TextDecoder().decode(b);
 }
+
+// ---------- base64url (URL-safe, no padding) ----------
+
+export function bytesToB64Url(b: Uint8Array): string {
+  return bytesToB64(b).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function b64UrlToBytes(s: string): Uint8Array {
+  const padded = s.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = padded.length % 4 === 0 ? "" : "=".repeat(4 - (padded.length % 4));
+  return b64ToBytes(padded + pad);
+}
