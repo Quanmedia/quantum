@@ -4,7 +4,10 @@ import html2canvas from "html2canvas";
 /** Renderuje element DOM jako PDF A4 portrait. */
 export async function exportElementToPdf(element: HTMLElement, filename: string): Promise<void> {
   const canvas = await html2canvas(element, {
-    scale: 2,
+    // High scale so QR codes (and any text) stay crisp when the rasterised
+    // image is embedded in the PDF. 3 is a good balance between sharpness
+    // and PDF size for an A4 page with a few QR codes.
+    scale: 3,
     backgroundColor: "#ffffff",
     useCORS: true,
   });

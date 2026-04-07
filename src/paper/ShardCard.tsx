@@ -35,7 +35,8 @@ export function ShardCard({ shard, index, total }: Props) {
       </div>
 
       <div className="flex justify-center">
-        <QrCode value={json} size={180} errorCorrection="M" />
+        {/* Q = 25% recovery — paper can be torn, smudged, partially folded */}
+        <QrCode value={json} size={200} errorCorrection="Q" />
       </div>
 
       <div className="text-[8px] font-mono break-all leading-tight">
