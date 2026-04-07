@@ -21,14 +21,17 @@ export function QrScanner({ onResult, onError }: Props) {
         controls = await reader.decodeFromVideoDevice(
           undefined,
           videoEl!,
-          (result, err) => {
+          (result) => {
             if (stopped) return;
             if (result) {
               onResult(result.getText());
             }
-            if (err && err.name !== "NotFoundException") {
-              onError?.(err);
-            }
+            // Per-frame decode errors (NotFoundException, ChecksumException,
+            // FormatException) are normal — they just mean "this frame had
+            // no readable QR yet". @zxing doesn't always preserve err.name
+            // through minification, so we silently swallow them all here.
+            // Real errors (camera permission, no device) come via the
+            // outer try/catch around decodeFromVideoDevice.
           },
         );
       } catch (e: any) {
