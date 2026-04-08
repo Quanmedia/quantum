@@ -1,5 +1,6 @@
 /**
- * Kodowanie / dekodowanie ShardPayload jako URL z fragmentem `#s=...`.
+ * Kodowanie / dekodowanie ShardPayload jako URL z fragmentem `#z=...`
+ * (lub legacy `#s=...`).
  *
  * Pomysł: kartka A4 zamiast surowego JSON-a w QR niesie pełen URL do
  * naszej apki + zaszyfrowany fragment. Dzięki temu osoba która zeskanuje
@@ -25,13 +26,78 @@
  * Obie strony używają tego samego translatora. Typy TS (ShardPayload,
  * GroupManifest) pozostają czytelne — kompaktowanie dzieje się wyłącznie
  * na granicy URL.
+ *
+ * --- Kompresja ---
+ *
+ * Po kompaktowaniu jeszcze przelatujemy przez `deflate-raw` (zlib bez
+ * nagłówka) i dopiero wynik bazujemy 64. Dla 12-osobowej grupy JSON
+ * ~1820 bajtów kompresuje do ~600-800 bajtów (~60-70% redukcji), bo
+ * struktura ma duże powtórzenia (`"s":`, `"e":`, `"x":` × 12 +
+ * powtarzający się alfabet base32).
+ *
+ * Dzięki temu QR dla 12 osób spada z ~161 modułów na bok (version 38)
+ * do ~93-117 (version 22-25), co przy tym samym rozmiarze fizycznym
+ * daje 2-3× większe piksele na moduł — istotna różnica między
+ * "ledwo skanowalne" a "skanowane od strzału".
+ *
+ * Format: `#z=<base64url(deflate-raw(utf8(json)))>`
+ *
+ * Backward compat: dekoder akceptuje też legacy `#s=<base64url(json)>`
+ * (bez kompresji), żeby istniejące wydruki na papierze nadal działały.
+ * Encoder zawsze emituje `z=`.
+ *
+ * Używamy browser-native `CompressionStream`/`DecompressionStream` —
+ * Chrome 80+, Safari 16.4+, Firefox 113+, Node 18+. Zero KB w bundlu.
  */
 
 import { b64UrlToBytes, bytesToB64Url, bytesToUtf8, utf8ToBytes } from "./encoding";
 import type { ShardPayload } from "@/state/store";
 import type { GroupManifest, ParticipantPublic } from "./manifest";
 
-const FRAGMENT_KEY = "s";
+const FRAGMENT_KEY_COMPRESSED = "z";
+const FRAGMENT_KEY_LEGACY_PLAIN = "s";
+
+async function readAll(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      total += value.length;
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
+  // Bez Blob, bo jsdom Blob nie ma `.stream()` — w testach by się sypło.
+  // Bezpośrednie pisanie do CompressionStream działa wszędzie gdzie API
+  // jest dostępne (Chrome 80+, Safari 16.4+, Firefox 113+, Node 18+).
+  // Cast do BufferSource: Uint8Array<ArrayBufferLike> nie jest przypisywalne
+  // do BufferSource w nowszych typach TS, ale runtime tego nie sprawdza.
+  const cs = new CompressionStream("deflate-raw");
+  const writer = cs.writable.getWriter();
+  void writer.write(bytes as unknown as BufferSource);
+  void writer.close();
+  return readAll(cs.readable.getReader());
+}
+
+async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
+  const ds = new DecompressionStream("deflate-raw");
+  const writer = ds.writable.getWriter();
+  void writer.write(bytes as unknown as BufferSource);
+  void writer.close();
+  return readAll(ds.readable.getReader());
+}
 
 type CompactParticipant = {
   s: string; // slug
@@ -103,7 +169,10 @@ function fromCompact(c: unknown): ShardPayload | null {
   };
 }
 
-export function buildShardUrl(payload: ShardPayload, baseUrl?: string): string {
+export async function buildShardUrl(
+  payload: ShardPayload,
+  baseUrl?: string,
+): Promise<string> {
   // Próba: window.location.origin + Vite BASE_URL. Fallback do parametru.
   let prefix = baseUrl;
   if (!prefix) {
@@ -119,16 +188,17 @@ export function buildShardUrl(payload: ShardPayload, baseUrl?: string): string {
 
   const compact = toCompact(payload);
   const json = JSON.stringify(compact);
-  const b64 = bytesToB64Url(utf8ToBytes(json));
-  return `${prefix}#${FRAGMENT_KEY}=${b64}`;
+  const compressed = await deflateRaw(utf8ToBytes(json));
+  const b64 = bytesToB64Url(compressed);
+  return `${prefix}#${FRAGMENT_KEY_COMPRESSED}=${b64}`;
 }
 
 /**
  * Wyciąga ShardPayload z dowolnego formatu wejściowego: surowy JSON
- * (kompaktowy lub pełny legacy), URL z fragmentem #s=..., albo sam
- * fragment "s=...". Zwraca null jeśli nie pasuje.
+ * (kompaktowy lub pełny legacy), URL z fragmentem #z=... / #s=..., albo
+ * sam fragment "z=..." / "s=...". Zwraca null jeśli nie pasuje.
  */
-export function parseShardFromText(text: string): ShardPayload | null {
+export async function parseShardFromText(text: string): Promise<ShardPayload | null> {
   const trimmed = text.trim();
   if (!trimmed) return null;
 
@@ -137,16 +207,16 @@ export function parseShardFromText(text: string): ShardPayload | null {
     try {
       const url = new URL(trimmed);
       const frag = url.hash.startsWith("#") ? url.hash.slice(1) : url.hash;
-      const payload = decodeFragment(frag);
+      const payload = await decodeFragment(frag);
       if (payload) return payload;
     } catch {
       /* not a valid URL — fall through */
     }
   }
 
-  // 2. Sam fragment (np. "s=ABCD" albo "#s=ABCD")
+  // 2. Sam fragment (np. "z=ABCD" / "s=ABCD" / "#z=ABCD")
   const stripped = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed;
-  const fromFrag = decodeFragment(stripped);
+  const fromFrag = await decodeFragment(stripped);
   if (fromFrag) return fromFrag;
 
   // 3. Surowy JSON — próbujemy kompaktowego i legacy formatu
@@ -178,33 +248,54 @@ function tryParseObject(obj: unknown): ShardPayload | null {
   return null;
 }
 
-function decodeFragment(frag: string): ShardPayload | null {
+async function decodeFragment(frag: string): Promise<ShardPayload | null> {
   const params = new URLSearchParams(frag);
-  const b64 = params.get(FRAGMENT_KEY);
-  if (!b64) return null;
-  try {
-    const bytes = b64UrlToBytes(b64);
-    const json = bytesToUtf8(bytes);
-    const obj = JSON.parse(json);
-    return tryParseObject(obj);
-  } catch {
-    return null;
+
+  // 1) Spróbuj nowego skompresowanego formatu `z=`
+  const z = params.get(FRAGMENT_KEY_COMPRESSED);
+  if (z) {
+    try {
+      const compressed = b64UrlToBytes(z);
+      const decompressed = await inflateRaw(compressed);
+      const json = bytesToUtf8(decompressed);
+      const obj = JSON.parse(json);
+      const parsed = tryParseObject(obj);
+      if (parsed) return parsed;
+    } catch {
+      /* spadamy do kolejnej próby */
+    }
   }
+
+  // 2) Legacy plain `s=` (base64 surowego JSON-a, bez kompresji)
+  const s = params.get(FRAGMENT_KEY_LEGACY_PLAIN);
+  if (s) {
+    try {
+      const bytes = b64UrlToBytes(s);
+      const json = bytesToUtf8(bytes);
+      const obj = JSON.parse(json);
+      const parsed = tryParseObject(obj);
+      if (parsed) return parsed;
+    } catch {
+      /* nic */
+    }
+  }
+
+  return null;
 }
 
 /**
  * Sprawdza czy aktualna lokalizacja ma w hashu shard do auto-importu.
  * Zwraca payload + funkcję do wyczyszczenia hasha (po zaimportowaniu).
  */
-export function takePendingShardFromLocation(): {
+export async function takePendingShardFromLocation(): Promise<{
   payload: ShardPayload;
   clear: () => void;
-} | null {
+} | null> {
   if (typeof window === "undefined") return null;
   const hash = window.location.hash;
   if (!hash) return null;
   const stripped = hash.startsWith("#") ? hash.slice(1) : hash;
-  const payload = decodeFragment(stripped);
+  const payload = await decodeFragment(stripped);
   if (!payload) return null;
   return {
     payload,
