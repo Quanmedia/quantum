@@ -50,12 +50,26 @@ jobs:
         id: meta
         run: echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
+      # Build the single-file HTML first, stash it, then fold it into every
+      # other variant. This is the canonical "download me" artifact — the
+      # Distribute tab in the running app serves this exact file, so its
+      # self-export button is just a fetch + save rather than a fragile
+      # runtime rebuild.
+      - name: Build — single file
+        run: npm run build:single
+      - name: Stash single-file HTML
+        run: |
+          mkdir -p .stash
+          cp dist/index.html .stash/quantum-chat.html
+          rm -rf dist
+
       - name: Build — GitHub Pages (base=/${{ github.event.repository.name }}/)
         env:
           VITE_BASE_URL: /${{ github.event.repository.name }}/
         run: npm run build
       - name: Prepare Pages artifact
         run: |
+          cp .stash/quantum-chat.html dist/quantum-chat.html
           cp dist/index.html dist/404.html
           touch dist/.nojekyll
           mv dist dist-pages
@@ -69,6 +83,7 @@ jobs:
         run: npm run build:relative
       - name: Pack relative dist
         run: |
+          cp .stash/quantum-chat.html dist/quantum-chat.html
           mv dist dist-relative
           tar -czf quantum-chat-dist.tar.gz -C dist-relative .
           (cd dist-relative && zip -rq ../quantum-chat-dist.zip .)
@@ -85,10 +100,8 @@ jobs:
             quantum-chat-dist.zip
           if-no-files-found: error
 
-      - name: Build — single file
-        run: npm run build:single
-      - name: Rename single-file output
-        run: cp dist/index.html quantum-chat.html
+      - name: Publish single-file HTML artifact
+        run: cp .stash/quantum-chat.html quantum-chat.html
       - uses: actions/upload-artifact@v4
         with:
           name: quantum-chat-html

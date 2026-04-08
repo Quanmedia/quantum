@@ -93,14 +93,15 @@ export function Distribute() {
 
       <section className="panel p-4 flex flex-col gap-3">
         <h2 className="text-terminal-accent uppercase tracking-wider">
-          self-replicate → single-file html
+          single-file html
         </h2>
         <div className="text-xs text-terminal-dim leading-relaxed">
-          pobiera aktualnie uruchomioną wersję aplikacji wraz z całym
-          kodem, stylami i assetami, i składa w jeden samowystarczalny
-          plik <code className="text-terminal-accent">quantum-chat.html</code>.
-          otwórz dwuklikiem, wyślij komu chcesz — działa offline. jedyne
-          ograniczenie: większość przeglądarek blokuje kamerę w{" "}
+          pobiera samowystarczalny plik{" "}
+          <code className="text-terminal-accent">quantum-chat.html</code> —
+          cały kod, style, ikony i assety sklejone w jeden dokument,
+          zbudowany razem z tą wersją aplikacji (ten sam commit, ten sam
+          bundler). otwórz dwuklikiem, wyślij komu chcesz — działa offline.
+          jedyne ograniczenie: większość przeglądarek blokuje kamerę w{" "}
           <code className="text-terminal-accent">file://</code>, więc do
           pierwszego importu skrawka użyj wersji hostowanej albo docker-a,
           a potem już single-file wystarczy do rozmów.
@@ -112,8 +113,8 @@ export function Distribute() {
             disabled={exp.kind === "running"}
           >
             {exp.kind === "running"
-              ? `${exp.progress.stage} (${exp.progress.done}/${exp.progress.total})`
-              : "eksportuj tę aplikację jako .html"}
+              ? `${exp.progress.stage} (${(exp.progress.done / 1024).toFixed(0)}/${(exp.progress.total / 1024).toFixed(0)} KiB)`
+              : "pobierz quantum-chat.html"}
           </Button>
           {exp.kind === "done" && (
             <div className="text-xs text-terminal-accent">
@@ -126,11 +127,6 @@ export function Distribute() {
               błąd eksportu: {exp.message}
             </div>
           )}
-          <div className="text-[10px] text-terminal-dim">
-            eksport działa best-effort przy dynamicznych importach; dla
-            tej budowy quantum trzyma cały kod w jednym chunku, więc
-            wynik powinien działać 1:1 z aktualnie uruchomioną wersją.
-          </div>
         </div>
       </section>
 
