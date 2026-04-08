@@ -44,8 +44,9 @@ export function ShardCard({ shard, index, total }: Props) {
       <div className="flex justify-center">
         {/* M = 15% recovery; niższe niż Q ale mniej modułów = większe
             piksele w tym samym rozmiarze, lepsze skanowanie.
-            Display 260px daje ~3-4 px/moduł przy skróconym payloadzie. */}
-        <QrCode value={shardUrl} size={260} errorCorrection="M" />
+            300px w 2x2 gridzie A4 (~95mm szer. karty) daje ~3.5-4 px/moduł
+            nawet dla 12-osobowej grupy. */}
+        <QrCode value={shardUrl} size={300} errorCorrection="M" />
       </div>
 
       <div className="text-[8px] font-mono break-all leading-tight">

@@ -36,15 +36,18 @@
   }
 }
 
-/* Print: only the paper sheet visible */
+/* Print: only the paper sheet visible, one .paper-page per printed sheet */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 8mm;
+    margin: 0;
   }
+  html,
   body {
     background: white !important;
     color: black !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
   body * {
     visibility: hidden;
@@ -60,6 +63,15 @@
     width: 100%;
     background: white !important;
     color: black !important;
+  }
+  .paper-page {
+    page-break-after: always;
+    break-after: page;
+    margin: 0 !important;
+  }
+  .paper-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
   }
   .no-print {
     display: none !important;
