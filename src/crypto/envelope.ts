@@ -67,8 +67,10 @@ export function encryptMessage(args: {
   const ephXPub = eph.kem.xPub;
 
   const recipients: { slug: string; ek: string }[] = [];
+  // Nadawca też dostaje własną kopertę - dzięki temu ta sama tożsamość
+  // otwarta w innej karcie / na innym urządzeniu potrafi odszyfrować
+  // własną wiadomość z echa z relaya.
   for (const p of manifest.participants) {
-    if (p.slug === senderSlug) continue; // do siebie nie szyfrujemy
     const recipientXPub = base32ToBytes(p.xPub);
     const shared = x25519.getSharedSecret(eph.kem.xPriv, recipientXPub);
     const wrapKey = kdf(shared, WRAP_INFO, 32);

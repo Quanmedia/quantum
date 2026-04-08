@@ -47,17 +47,29 @@ describe("envelope encrypt/decrypt", () => {
     expect(onB.fromSlug).toBe("alice");
   });
 
-  it("nadawca nie jest w recipients (do siebie nie szyfrujemy)", () => {
+  it("nadawca jest w recipients i potrafi odszyfrować własną wiadomość", () => {
+    // ta sama tożsamość (ten sam shard) otwarta w drugiej karcie / na drugim
+    // urządzeniu musi umieć odszyfrować echo własnej wiadomości z relaya.
     const { idA, manifest, gid } = setup3();
     const packet = encryptMessage({
       manifest,
       groupId: gid,
       senderSlug: "alice",
       senderId: idA,
-      plaintext: "x",
+      plaintext: "echo do siebie",
     });
-    expect(packet.recipients.find((r) => r.slug === "alice")).toBeUndefined();
-    expect(packet.recipients.length).toBe(2);
+    expect(packet.recipients.find((r) => r.slug === "alice")).toBeDefined();
+    expect(packet.recipients.length).toBe(3);
+
+    const self = decryptMessage({
+      manifest,
+      groupId: gid,
+      mySlug: "alice",
+      myId: idA,
+      packet,
+    });
+    expect(self.plaintext).toBe("echo do siebie");
+    expect(self.fromSlug).toBe("alice");
   });
 
   it("modyfikacja sig → odrzucenie (invalid signature)", () => {
