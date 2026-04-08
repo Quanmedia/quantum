@@ -77,24 +77,23 @@ export function ShardCard({ shard, index, total }: Props) {
             – duże grupy (≥7) → L (7%), na wszelki wypadek
             QrCode ma auto-degrade jako safety net.
             Po wprowadzeniu kompresji deflate-raw URL spada z ~2500 do
-            ~800-1000 znaków, więc QR ma już tylko ~93-117 modułów na bok
-            zamiast ~161. Przy 320 CSS px ≈ 85mm fizycznie to ~3.4 px/moduł
-            ekranowo / ~0.91mm/moduł na druku — solidnie nad progiem
-            skanowalności. 320 (zamiast wcześniejszego 340) daje też
-            ~22 px marginesu w content area karty (342 px szer.), co
-            eliminuje ryzyko subpixel-overflow → cropowanie przez
-            html2canvas. */}
+            ~800-1100 znaków (8 osób), więc QR trzyma się wciąż w okolicy
+            ~100-130 modułów na bok. Po zwężeniu page padding z 8mm →
+            6mm content area karty urosła do ~351 px, więc QR 340 px
+            (≈90mm fizycznie) mieści się z ~5 px marginesu — bezpiecznie
+            powyżej progu subpixel-overflow, jaki wcześniej powodował
+            cropowanie przez html2canvas. */}
         {shardUrl ? (
           <QrCode
             value={shardUrl}
-            size={320}
+            size={340}
             errorCorrection={total <= 6 ? "M" : "L"}
           />
         ) : (
           <div
             style={{
-              width: 320,
-              height: 320,
+              width: 340,
+              height: 340,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -109,20 +108,17 @@ export function ShardCard({ shard, index, total }: Props) {
       </div>
 
       <div className="text-[7px] font-mono break-all leading-tight">
-        <div className="uppercase tracking-wider text-[6px] mb-0.5 font-sans">
-          seed (backup)
-        </div>
+        <span className="uppercase tracking-wider text-[6px] font-sans">seed: </span>
         {shard.mySeed}
       </div>
 
       <div className="text-[7px] leading-tight">
-        <div className="uppercase tracking-wider text-[6px]">pozostali</div>
+        <span className="uppercase tracking-wider text-[6px]">pozostali: </span>
         {others.join(", ")}
       </div>
 
       <div className="text-[6px] text-gray-600 leading-tight">
-        <div>group: {shortGid}</div>
-        <div>relays: {shard.manifest.relays.length}</div>
+        group: {shortGid} · relays: {shard.manifest.relays.length}
       </div>
     </div>
   );

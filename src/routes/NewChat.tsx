@@ -25,7 +25,7 @@ export function NewChat() {
   const sheetRef = useRef<HTMLDivElement>(null);
 
   function updateCount(n: number) {
-    const clamped = Math.max(2, Math.min(6, n));
+    const clamped = Math.max(2, Math.min(8, n));
     setCount(clamped);
     const next = [...slugs];
     if (clamped > next.length) {
@@ -134,7 +134,7 @@ export function NewChat() {
             <button
               type="button"
               onClick={() => updateCount(count + 1)}
-              disabled={count >= 6}
+              disabled={count >= 8}
               className="btn text-2xl w-14 h-14 disabled:opacity-30"
               aria-label="więcej"
             >
@@ -142,7 +142,7 @@ export function NewChat() {
             </button>
           </div>
           <div className="text-xs text-terminal-dim text-center">
-            2 = czat dwuosobowy. max 6 (limit rozmiaru QR).
+            2 = czat dwuosobowy. max 8 (limit rozmiaru QR).
           </div>
           <div className="flex justify-end">
             <Button variant="primary" onClick={() => setStep(2)}>
