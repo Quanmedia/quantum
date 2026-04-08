@@ -1,5 +1,28 @@
 # Quantum Chat — Claude notes
 
+## Anonimowość (READ THIS SECOND)
+
+**Ten projekt MA być anonimowy — to wymóg, nie preferencja.** Libertariański
+duch, zero tracking-u, zero powiązań z realnym autorem / organizacją.
+
+Przy każdej zmianie upewnij się, że NIE wprowadzasz:
+
+- Twardych referencji do konkretnego ownera GitHub / GHCR / domeny (zawsze
+  używaj placeholdera `<owner>` w docsach i przykładach). Release pipeline
+  ma działać na dowolnym forku przez `${{ github.repository }}`.
+- Nazwisk, maili, handle-i, nazw firm w kodzie, docsach, komentarzach ani
+  commit messagach.
+- Metadata w assetach binarnych (PNG/JPG XMP, EXIF, iTXt, `Adobe
+  Photoshop`, timestamp-ów w lokalnej strefie itp.). Gdy dodajesz nowy
+  obraz: przepuść go przez Pillow roundtrip (`Image.frombytes(mode, size,
+  tobytes()).save(..., optimize=True)`) albo `exiftool -all=`.
+- Informacji z autorskich commitów (`git config user.name` / `user.email`
+  muszą być generyczne — np. `anon` / `anon@localhost`).
+
+Historia gita była czyszczona `git filter-repo` — jeżeli pojawią się
+ponownie commity z rozpoznawalnym autorem, zrób restrip przed pushem na
+jakikolwiek branch.
+
 ## Deploy branch (READ THIS FIRST)
 
 **Live branch = `claude/p2p-encrypted-chat-app-E7mPX`** (also the default
