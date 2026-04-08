@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { QrCode } from "@/ui/QrCode";
 import { buildShardUrl } from "@/crypto/shardUrl";
 import { computeGroupId } from "@/crypto/manifest";
@@ -21,7 +22,27 @@ export function ShardCard({ shard, index, total }: Props) {
   // (including the native phone camera) opens the chat directly with the
   // user already imported into their slot. Fragment data never reaches
   // the static-file host.
-  const shardUrl = buildShardUrl(shard);
+  //
+  // buildShardUrl jest async (deflate-raw przez CompressionStream), więc
+  // musimy go odpalić w useEffect i poczekać. Dopóki URL się generuje,
+  // zamiast QR rysujemy "..." placeholder. Generacja jest bardzo szybka
+  // (~ms), użytkownik tego nie zobaczy.
+  const [shardUrl, setShardUrl] = useState<string>("");
+  useEffect(() => {
+    let cancelled = false;
+    buildShardUrl(shard)
+      .then((url) => {
+        if (!cancelled) setShardUrl(url);
+      })
+      .catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error("[ShardCard] buildShardUrl failed:", err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shard]);
+
   const others = shard.manifest.participants
     .filter((p) => p.slug !== shard.mySlug)
     .map((p) => p.slug);
@@ -48,20 +69,39 @@ export function ShardCard({ shard, index, total }: Props) {
 
       <div className="flex justify-center">
         {/* Wybór error correction wedle wielkości grupy:
-            – małe grupy (≤6) ≈ 1500 znaków → M (15%) z dużym marginesem
-            – duże grupy (≥7) → L (7%), bo M nie mieści payloadu
-              (12 osób ≈ 2500 znaków, M kapuje ~2331 bajtów byte-mode)
-            QrCode i tak ma auto-degrade jako safety net, ale lepiej trafiać
-            od razu w prawidłowy poziom.
-            340px ≈ 90mm fizycznie na A4 — maks jaki zmieści się w karcie
-            (95mm szer.) z minimalnym marginesem. Dla 12-os. grupy z L
-            correction (~150 modułów/bok) daje ~0.6mm/moduł, co skanery
-            łykają bez problemu. */}
-        <QrCode
-          value={shardUrl}
-          size={340}
-          errorCorrection={total <= 6 ? "M" : "L"}
-        />
+            – małe grupy (≤6) → M (15%), z deflate'm i tak mieści się w mm
+            – duże grupy (≥7) → L (7%), na wszelki wypadek
+            QrCode ma auto-degrade jako safety net.
+            Po wprowadzeniu kompresji deflate-raw URL spada z ~2500 do
+            ~800-1000 znaków, więc QR ma już tylko ~93-117 modułów na bok
+            zamiast ~161. Przy 320 CSS px ≈ 85mm fizycznie to ~3.4 px/moduł
+            ekranowo / ~0.91mm/moduł na druku — solidnie nad progiem
+            skanowalności. 320 (zamiast wcześniejszego 340) daje też
+            ~22 px marginesu w content area karty (342 px szer.), co
+            eliminuje ryzyko subpixel-overflow → cropowanie przez
+            html2canvas. */}
+        {shardUrl ? (
+          <QrCode
+            value={shardUrl}
+            size={320}
+            errorCorrection={total <= 6 ? "M" : "L"}
+          />
+        ) : (
+          <div
+            style={{
+              width: 320,
+              height: 320,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              border: "1px dashed #999",
+              color: "#999",
+              fontSize: 12,
+            }}
+          >
+            generuję QR…
+          </div>
+        )}
       </div>
 
       <div className="text-[7px] font-mono break-all leading-tight">

@@ -21,23 +21,31 @@ export default function App() {
     });
   }, [init]);
 
-  // Auto-import shard from URL fragment (#s=...). Triggered by scanning a
-  // shard QR with the native phone camera, which opens the app via a
-  // deep-link URL. We wait for the store to be initialized before importing
-  // so listChats / openChat have a working transport.
+  // Auto-import shard from URL fragment (#z=... lub legacy #s=...). Triggered
+  // by scanning a shard QR with the native phone camera, which opens the app
+  // via a deep-link URL. We wait for the store to be initialized before
+  // importing so listChats / openChat have a working transport.
+  // takePendingShardFromLocation jest async (decompress przez DecompressionStream).
   useEffect(() => {
     if (!initialized) return;
-    const pending = takePendingShardFromLocation();
-    if (!pending) return;
-    pending.clear();
-    importShard(pending.payload)
-      .then((groupId) => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const pending = await takePendingShardFromLocation();
+        if (cancelled || !pending) return;
+        pending.clear();
+        const groupId = await importShard(pending.payload);
+        if (cancelled) return;
         navigate(`/chat/${groupId}`, { replace: true });
-      })
-      .catch((err) => {
+      } catch (err: any) {
+        if (cancelled) return;
         console.error("auto-import shard failed:", err);
         alert("nie udało się zaimportować skrawka z URL: " + (err?.message ?? err));
-      });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [initialized, importShard, navigate]);
 
   // The chat route uses an internal scroll container (messages list) and a

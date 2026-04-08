@@ -18,15 +18,20 @@ export function ImportShard() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  function tryParse(text: string) {
+  async function tryParse(text: string) {
     setError(null);
-    const obj = parseShardFromText(text);
-    if (!obj) {
-      setError("nie wygląda na quantum-shard (oczekuję URL #s=… albo JSON)");
+    try {
+      const obj = await parseShardFromText(text);
+      if (!obj) {
+        setError("nie wygląda na quantum-shard (oczekuję URL #z=…/#s=… albo JSON)");
+        setPreview(null);
+        return;
+      }
+      setPreview(obj);
+    } catch (e: any) {
+      setError("parse failed: " + (e?.message ?? String(e)));
       setPreview(null);
-      return;
     }
-    setPreview(obj);
   }
 
   async function confirm() {
@@ -65,7 +70,7 @@ export function ImportShard() {
         <div className="panel p-4">
           <QrScanner
             onResult={(text) => {
-              tryParse(text);
+              void tryParse(text);
             }}
             onError={(e) => setError(e.message)}
           />
@@ -83,7 +88,7 @@ export function ImportShard() {
             value={pasted}
             onChange={(e) => setPasted(e.target.value)}
           />
-          <Button variant="primary" onClick={() => tryParse(pasted)}>
+          <Button variant="primary" onClick={() => void tryParse(pasted)}>
             sparsuj
           </Button>
         </div>
