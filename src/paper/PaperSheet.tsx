@@ -14,9 +14,10 @@ function chunk<T>(arr: T[], size: number): T[][] {
 }
 
 /**
- * Wielostronicowy layout A4. Zamiast ciskać 12 kart w 3 kolumny i
- * oddawać skanerom QR ledwo 1.6 px/moduł, dzielimy na strony po 4 karty
- * (2x2). Każda karta dostaje realną przestrzeń, QR jest duży i czytelny.
+ * Wielostronicowy layout A4. Zamiast ciskać wszystkie karty w jedną
+ * ciasną siatkę i oddawać skanerom QR ledwo kilka px/moduł, dzielimy
+ * na strony po 4 karty (2x2). Każda karta dostaje realną przestrzeń,
+ * QR jest duży i czytelny. Dla max 6 uczestników wychodzą 2 strony.
  *
  * Każda `.paper-page` ma sztywne wymiary A4 i CSS print page-break-after,
  * więc drukowanie naturalnie rozkłada na wiele kartek. PDF export
