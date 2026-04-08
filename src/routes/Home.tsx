@@ -13,6 +13,14 @@ export function Home() {
 
   return (
     <div className="p-4 max-w-2xl w-full mx-auto flex flex-col gap-4">
+      <img
+        src={`${import.meta.env.BASE_URL}logo.svg`}
+        alt="Quantum — don't tread on freedom"
+        className="w-full max-w-xs mx-auto my-2 select-none"
+        style={{ imageRendering: "pixelated" }}
+        draggable={false}
+      />
+
       <div className="flex gap-2">
         <Link to="/new" className="flex-1">
           <Button variant="primary" className="w-full">
