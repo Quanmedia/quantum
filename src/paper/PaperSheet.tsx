@@ -35,18 +35,18 @@ export function PaperSheet({ shards }: Props) {
           style={{
             width: "210mm",
             height: "297mm",
-            padding: "10mm",
+            padding: "8mm",
             display: "flex",
             flexDirection: "column",
             boxSizing: "border-box",
             marginBottom: pageIdx < totalPages - 1 ? "8mm" : 0,
           }}
         >
-          <div className="text-center mb-3">
-            <div className="text-lg font-bold uppercase tracking-widest">
+          <div className="text-center mb-2">
+            <div className="text-base font-bold uppercase tracking-widest leading-tight">
               ◆ quantum :: paper key ceremony
             </div>
-            <div className="text-[10px] text-gray-700">
+            <div className="text-[9px] text-gray-700 leading-tight">
               rozetnij wzdłuż linii — każdy uczestnik bierze swój skrawek — zniszcz
               niewykorzystane sloty
               {totalPages > 1 && ` · strona ${pageIdx + 1}/${totalPages}`}
@@ -54,7 +54,7 @@ export function PaperSheet({ shards }: Props) {
           </div>
 
           <div
-            className="grid gap-4"
+            className="grid gap-3"
             style={{
               gridTemplateColumns: "1fr 1fr",
             }}
@@ -69,7 +69,7 @@ export function PaperSheet({ shards }: Props) {
             ))}
           </div>
 
-          <div className="text-[9px] text-gray-700 mt-auto pt-3 text-center">
+          <div className="text-[8px] text-gray-700 mt-auto pt-2 text-center leading-tight">
             skrawek = pełny dostęp do konwersacji · trzymaj go bezpiecznie ·
             zagubiony skrawek = wykluczony uczestnik
           </div>

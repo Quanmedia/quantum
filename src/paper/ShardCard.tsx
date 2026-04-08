@@ -29,15 +29,15 @@ export function ShardCard({ shard, index, total }: Props) {
   const shortGid = groupId.slice(0, 16) + "…";
 
   return (
-    <div className="border border-dashed border-black p-3 break-inside-avoid flex flex-col gap-2 text-black bg-white">
-      <div className="flex items-center justify-between text-[10px] uppercase tracking-wider">
+    <div className="border border-dashed border-black p-2 break-inside-avoid flex flex-col gap-1 text-black bg-white">
+      <div className="flex items-center justify-between text-[9px] uppercase tracking-wider">
         <span>
           slot {index + 1}/{total}
         </span>
         <span>quantum v1</span>
       </div>
 
-      <div className="text-center font-bold text-base border-t border-b border-black py-1">
+      <div className="text-center font-bold text-sm border-t border-b border-black leading-tight">
         @{shard.mySlug}
       </div>
 
@@ -55,22 +55,24 @@ export function ShardCard({ shard, index, total }: Props) {
         />
       </div>
 
-      <div className="text-[8px] font-mono break-all leading-tight">
-        <div className="uppercase tracking-wider text-[7px] mb-0.5">seed (backup)</div>
+      <div className="text-[7px] font-mono break-all leading-tight">
+        <div className="uppercase tracking-wider text-[6px] mb-0.5 font-sans">
+          seed (backup)
+        </div>
         {shard.mySeed}
       </div>
 
-      <div className="text-[8px]">
-        <div className="uppercase tracking-wider text-[7px]">pozostali</div>
+      <div className="text-[7px] leading-tight">
+        <div className="uppercase tracking-wider text-[6px]">pozostali</div>
         {others.join(", ")}
       </div>
 
-      <div className="text-[7px] text-gray-600">
+      <div className="text-[6px] text-gray-600 leading-tight">
         <div>group: {shortGid}</div>
         <div>relays: {shard.manifest.relays.length}</div>
       </div>
 
-      <div className="text-[7px] text-center border-t border-black pt-1 mt-auto">
+      <div className="text-[6px] text-center border-t border-black pt-0.5 mt-auto">
         ✂ — — — — — — — — — — ✂
       </div>
     </div>
