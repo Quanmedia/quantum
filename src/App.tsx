@@ -56,8 +56,19 @@ export default function App() {
   return (
     <div className="h-full flex flex-col">
       <header className="border-b border-terminal-border px-4 py-3 flex items-center justify-between no-print shrink-0">
-        <Link to="/" className="text-terminal-accent font-bold uppercase tracking-widest">
-          ▣ quantum
+        <Link
+          to="/"
+          className="text-terminal-accent font-bold uppercase tracking-widest flex items-center gap-2"
+        >
+          <img
+            src={`${import.meta.env.BASE_URL}snake.svg`}
+            alt=""
+            aria-hidden="true"
+            className="h-5 w-auto select-none"
+            style={{ imageRendering: "pixelated" }}
+            draggable={false}
+          />
+          quantum
         </Link>
         <nav className="text-xs uppercase tracking-wider flex gap-4">
           <Link
