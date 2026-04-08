@@ -10,6 +10,17 @@ export function QrScanner({ onResult, onError }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Refy na callbacki, żeby effect NIE miał ich w deps. Gdyby miał,
+  // każdy re-render rodzica (inline arrow functions w ImportShard)
+  // tworzyłby nowe referencje i restartował kamerę — ZXing nie zdąża
+  // wtedy nawet zdekodować jednej klatki.
+  const onResultRef = useRef(onResult);
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onResultRef.current = onResult;
+    onErrorRef.current = onError;
+  }, [onResult, onError]);
+
   useEffect(() => {
     const reader = new BrowserMultiFormatReader();
     const videoEl = videoRef.current;
@@ -18,25 +29,33 @@ export function QrScanner({ onResult, onError }: Props) {
 
     (async () => {
       try {
-        controls = await reader.decodeFromVideoDevice(
+        const c = await reader.decodeFromVideoDevice(
           undefined,
           videoEl!,
           (result) => {
             if (stopped) return;
             if (result) {
-              onResult(result.getText());
+              onResultRef.current(result.getText());
             }
             // Per-frame decode errors (NotFoundException, ChecksumException,
-            // FormatException) are normal — they just mean "this frame had
-            // no readable QR yet". @zxing doesn't always preserve err.name
-            // through minification, so we silently swallow them all here.
-            // Real errors (camera permission, no device) come via the
-            // outer try/catch around decodeFromVideoDevice.
+            // FormatException) są normalne — znaczą tylko "ta klatka nie
+            // miała jeszcze czytelnego QR". @zxing nie zawsze zachowuje
+            // err.name po minifikacji, więc cicho łykamy wszystko.
+            // Prawdziwe błędy (brak uprawnień, brak kamery) lecą przez
+            // zewnętrzny try/catch wokół decodeFromVideoDevice.
           },
         );
+        // Jeśli cleanup odpalił zanim async przypisał controls,
+        // natychmiast zatrzymaj nowo uzyskaną kamerę, żeby nie leakowała.
+        if (stopped) {
+          c.stop();
+        } else {
+          controls = c;
+        }
       } catch (e: any) {
+        if (stopped) return;
         setError(e?.message ?? "camera error");
-        onError?.(e);
+        onErrorRef.current?.(e);
       }
     })();
 
@@ -47,7 +66,7 @@ export function QrScanner({ onResult, onError }: Props) {
       const stream = videoEl?.srcObject as MediaStream | null;
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [onResult, onError]);
+  }, []);
 
   return (
     <div className="relative w-full max-w-md mx-auto">
