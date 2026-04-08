@@ -62,9 +62,13 @@ export function ShardCard({ shard, index, total }: Props) {
         <span className="font-bold text-sm leading-none truncate">
           @{shard.mySlug}
         </span>
-        <span className="text-[8px] uppercase tracking-wider whitespace-nowrap">
-          quantum v1
-        </span>
+        <img
+          src={`${import.meta.env.BASE_URL}watermark.png`}
+          alt="quantum"
+          className="shrink-0 select-none"
+          style={{ height: 20, width: "auto", imageRendering: "pixelated" }}
+          draggable={false}
+        />
       </div>
 
       <div className="flex justify-center">
