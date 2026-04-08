@@ -22,7 +22,6 @@ import {
   listChats,
   listMessages,
   loadChat,
-  markNonceSeen,
   pruneOldNonces,
   saveChat,
   saveSettings,
@@ -53,8 +52,27 @@ type ChatRuntime = {
   chat: StoredChat;
   identity: Identity;
   messages: StoredMessage[];
+  // Per-karta dedup obejrzanych nonce. Scoped na tab (in-memory), a nie
+  // na IndexedDB - inaczej kiedy ta sama tożsamość jest otwarta w kilku
+  // kartach, jedna karta wygrywa atomowy insert w IDB i sąsiednie karty
+  // nigdy nie aktualizują swojego Zustand state.
+  seenNonces: Set<string>;
   unsubscribe?: () => void;
 };
+
+// Limit wielkości seenNonces - isFresh odcina i tak >7 dni, więc parę
+// tysięcy wpisów w zupełności pokrywa okno anti-replay.
+const SEEN_NONCES_CAP = 5000;
+
+function rememberNonce(runtime: ChatRuntime, nonce: string): void {
+  if (runtime.seenNonces.has(nonce)) return;
+  runtime.seenNonces.add(nonce);
+  if (runtime.seenNonces.size > SEEN_NONCES_CAP) {
+    // Set zachowuje kolejność wstawiania - usuwamy najstarszy wpis.
+    const oldest = runtime.seenNonces.values().next().value;
+    if (oldest !== undefined) runtime.seenNonces.delete(oldest);
+  }
+}
 
 type AppState = {
   initialized: boolean;
@@ -119,10 +137,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     const runtime: Record<string, ChatRuntime> = {};
     for (const c of stored) {
       const id = identityFromSeed(base32ToBytes(c.mySeedB32));
+      const messages = await listMessages(c.groupId, 500);
       runtime[c.groupId] = {
         chat: c,
         identity: id,
-        messages: await listMessages(c.groupId, 500),
+        messages,
+        // Zasiej seenNonces id'kami już zapisanych wiadomości - ewentualne
+        // powtórne dostarczenie z relaya (replay) jest wtedy odrzucane tanio,
+        // bez czekania na dedup w cur.messages.find.
+        seenNonces: new Set(messages.map((m) => m.id)),
       };
     }
     set({ chats: runtime });
@@ -137,10 +160,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       const stored = await loadChat(groupId);
       if (!stored) throw new Error("chat not found");
       const id = identityFromSeed(base32ToBytes(stored.mySeedB32));
+      const messages = await listMessages(groupId, 500);
       runtime = {
         chat: stored,
         identity: id,
-        messages: await listMessages(groupId, 500),
+        messages,
+        seenNonces: new Set(messages.map((m) => m.id)),
       };
     }
 
@@ -155,8 +180,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       try {
         const packet = JSON.parse(env.packetJson) as EncryptedPacket;
         if (!isFresh(packet.ts)) return;
-        const dup = await markNonceSeen(groupId, packet.nonce);
-        if (dup) return;
+        // Dedup per-karta (in-memory). Shared IndexedDB byłoby tu wrogiem:
+        // gdy ten sam slot jest otwarty w dwóch kartach, obie odbierają echo
+        // z relaya i obie muszą je niezależnie przetworzyć do własnego
+        // Zustand state.
+        if (runtime!.seenNonces.has(packet.nonce)) return;
+        rememberNonce(runtime!, packet.nonce);
         const decrypted = decryptMessage({
           manifest: runtime!.chat.manifest,
           groupId,
@@ -170,7 +199,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           fromSlug: decrypted.fromSlug,
           text: decrypted.plaintext,
           ts: decrypted.ts,
-          direction: "in",
+          direction: decrypted.fromSlug === runtime!.chat.mySlug ? "out" : "in",
         };
         await appendMessage(stored);
         set((s) => {
@@ -265,6 +294,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       senderId: r.identity,
       plaintext: text,
     });
+    // Zaznaczamy nonce jako widziany ZANIM opublikujemy - relay może
+    // echo'nąć pakiet z powrotem do naszego własnego subscribe callback
+    // zanim skończymy optymistyczny update, a nie chcemy żeby echo
+    // przeleciało przez pełną ścieżkę przetwarzania drugi raz.
+    rememberNonce(r, packet.nonce);
+
     const topic = computeTopicId(groupId);
     const transport = get().transport!;
     await transport.publish(topic, JSON.stringify(packet));
@@ -278,10 +313,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       direction: "out",
     };
     await appendMessage(stored);
-    await markNonceSeen(groupId, packet.nonce);
     set((s) => {
       const cur = s.chats[groupId];
       if (!cur) return s;
+      // belt-and-suspenders: gdyby echo z innej strony zdążyło dodać
+      // wiadomość zanim optymistyczny update trafi do store.
+      if (cur.messages.find((m) => m.id === stored.id)) return s;
       return {
         chats: {
           ...s.chats,
