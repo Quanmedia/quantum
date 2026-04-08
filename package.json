@@ -7,6 +7,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:pages": "cross-env VITE_BASE_URL=/quantum/ npm run build",
+    "build:relative": "cross-env VITE_BASE_URL=./ npm run build",
+    "build:single": "cross-env VITE_BASE_URL=./ VITE_SINGLE_FILE=1 npm run build && node scripts/inline-public-assets.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -39,6 +42,7 @@
     "@vitejs/plugin-react": "^4.3.3",
     "@vitest/ui": "^2.1.4",
     "autoprefixer": "^10.4.20",
+    "cross-env": "^7.0.3",
     "eslint": "^8.57.1",
     "eslint-plugin-react-hooks": "^5.0.0",
     "jsdom": "^25.0.1",
@@ -47,6 +51,7 @@
     "typescript": "^5.6.3",
     "vite": "^5.4.10",
     "vite-plugin-pwa": "^0.20.5",
+    "vite-plugin-singlefile": "^2.0.3",
     "vitest": "^2.1.4"
   }
 }

@@ -1,0 +1,305 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+      - claude/distribution-packaging-XOES2
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+env:
+  MINISERVE_VERSION: "0.29.0"
+  KUBO_VERSION: "0.31.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      sha_short: ${{ steps.meta.outputs.sha_short }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Metadata
+        id: meta
+        run: echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build — GitHub Pages (base=/${{ github.event.repository.name }}/)
+        env:
+          VITE_BASE_URL: /${{ github.event.repository.name }}/
+        run: npm run build
+      - name: Prepare Pages artifact
+        run: |
+          cp dist/index.html dist/404.html
+          touch dist/.nojekyll
+          mv dist dist-pages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-pages
+          path: dist-pages
+          if-no-files-found: error
+
+      - name: Build — relative base (Docker / portable / IPFS / self-host)
+        run: npm run build:relative
+      - name: Pack relative dist
+        run: |
+          mv dist dist-relative
+          tar -czf quantum-chat-dist.tar.gz -C dist-relative .
+          (cd dist-relative && zip -rq ../quantum-chat-dist.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-relative
+          path: dist-relative
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-archives
+          path: |
+            quantum-chat-dist.tar.gz
+            quantum-chat-dist.zip
+          if-no-files-found: error
+
+      - name: Build — single file
+        run: npm run build:single
+      - name: Rename single-file output
+        run: cp dist/index.html quantum-chat.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quantum-chat-html
+          path: quantum-chat.html
+          if-no-files-found: error
+
+  deploy-pages:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-pages
+          path: dist-pages
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-pages
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  portable:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux-x86_64
+            asset_suffix: x86_64-unknown-linux-musl
+            bin: miniserve
+          - os: macos-aarch64
+            asset_suffix: aarch64-apple-darwin
+            bin: miniserve
+          - os: windows-x86_64
+            asset_suffix: x86_64-pc-windows-msvc.exe
+            bin: miniserve.exe
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-relative
+          path: bundle
+
+      - name: Download miniserve (${{ matrix.os }})
+        run: |
+          set -euo pipefail
+          VER="${MINISERVE_VERSION}"
+          URL="https://github.com/svenstaro/miniserve/releases/download/v${VER}/miniserve-${VER}-${{ matrix.asset_suffix }}"
+          echo "Fetching $URL"
+          curl -fsSL -o "bundle/${{ matrix.bin }}" "$URL"
+          chmod +x "bundle/${{ matrix.bin }}" || true
+
+      - name: Add launchers + README
+        run: |
+          cp portable/start.sh bundle/
+          cp portable/start.bat bundle/
+          cp portable/README.txt bundle/
+          chmod +x bundle/start.sh
+
+      - name: Create portable zip
+        run: |
+          mv bundle "quantum-chat-portable-${{ matrix.os }}"
+          zip -rq "quantum-chat-portable-${{ matrix.os }}.zip" "quantum-chat-portable-${{ matrix.os }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-${{ matrix.os }}
+          path: quantum-chat-portable-${{ matrix.os }}.zip
+          if-no-files-found: error
+
+  docker:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Lowercase image name
+        id: img
+        run: echo "name=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ghcr.io/${{ steps.img.outputs.name }}:rolling
+            ghcr.io/${{ steps.img.outputs.name }}:sha-${{ needs.build.outputs.sha_short }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  ipfs:
+    needs: build
+    runs-on: ubuntu-latest
+    outputs:
+      cid: ${{ steps.compute.outputs.cid }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-relative
+          path: dist
+
+      - name: Install kubo
+        run: |
+          set -euo pipefail
+          curl -fsSL -o kubo.tar.gz "https://dist.ipfs.tech/kubo/v${KUBO_VERSION}/kubo_v${KUBO_VERSION}_linux-amd64.tar.gz"
+          tar xzf kubo.tar.gz
+          sudo install kubo/ipfs /usr/local/bin/ipfs
+          ipfs init --profile=server >/dev/null
+
+      - name: Compute CIDv1
+        id: compute
+        run: |
+          CID=$(ipfs add -rQ --cid-version=1 dist)
+          echo "cid=$CID" >> "$GITHUB_OUTPUT"
+          echo "CID: ipfs://$CID"
+
+      - name: Export CAR
+        run: ipfs dag export "${{ steps.compute.outputs.cid }}" > quantum-chat.car
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipfs-car
+          path: quantum-chat.car
+          if-no-files-found: error
+
+  release:
+    needs: [build, portable, docker, ipfs]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download archives
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-archives
+          path: release
+      - name: Download single-file HTML
+        uses: actions/download-artifact@v4
+        with:
+          name: quantum-chat-html
+          path: release
+      - name: Download portable bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: portable-*
+          path: release
+          merge-multiple: true
+      - name: Download IPFS CAR
+        uses: actions/download-artifact@v4
+        with:
+          name: ipfs-car
+          path: release
+
+      - name: Compute SHA256SUMS
+        working-directory: release
+        run: |
+          sha256sum \
+            quantum-chat.html \
+            quantum-chat-dist.tar.gz \
+            quantum-chat-dist.zip \
+            quantum-chat-portable-linux-x86_64.zip \
+            quantum-chat-portable-macos-aarch64.zip \
+            quantum-chat-portable-windows-x86_64.zip \
+            quantum-chat.car \
+            > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Lowercase image name
+        id: img
+        run: echo "name=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Publish rolling release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: rolling
+          name: "Rolling build (${{ needs.build.outputs.sha_short }})"
+          body: |
+            Rolling build from commit `${{ github.sha }}`.
+
+            This release is continuously updated on every push to `main` — the tag and assets are replaced in-place.
+
+            ## Artifacts
+
+            - `quantum-chat.html` — single-file HTML, double-click to open. No camera support (see README for details).
+            - `quantum-chat-portable-<os>.zip` — portable bundle with bundled HTTP server. Double-click `start.sh` / `start.bat` → browser opens on localhost with full functionality including QR scanning.
+            - `quantum-chat-dist.tar.gz` / `.zip` — raw static build, drop into any web server.
+            - `quantum-chat.car` — IPFS CAR file for importing into your own IPFS node.
+            - `SHA256SUMS` — verify downloads with `sha256sum -c SHA256SUMS`.
+
+            ## Other channels
+
+            - **Docker:** `docker run -p 8080:80 ghcr.io/${{ steps.img.outputs.name }}:rolling`
+            - **IPFS CID:** `ipfs://${{ needs.ipfs.outputs.cid }}` — gateway: https://${{ needs.ipfs.outputs.cid }}.ipfs.dweb.link
+            - **Web:** https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+          files: |
+            release/quantum-chat.html
+            release/quantum-chat-dist.tar.gz
+            release/quantum-chat-dist.zip
+            release/quantum-chat-portable-linux-x86_64.zip
+            release/quantum-chat-portable-macos-aarch64.zip
+            release/quantum-chat-portable-windows-x86_64.zip
+            release/quantum-chat.car
+            release/SHA256SUMS
+          make_latest: "true"
+          prerelease: false

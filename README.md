@@ -23,18 +23,88 @@ pierwotnego internetu.
 - **PWA, brak store-ów.** Jeden kod, działa w przeglądarce na desktopie i
   mobilnie po dodaniu do ekranu. Żaden Apple/Google nie musi cię akceptować.
 
-## Quickstart
+## Instalacja dla użytkowników
+
+Wszystkie artefakty są publikowane w jednym
+[rolling release](../../releases/tag/rolling) — aktualizowany przy każdym
+pushu na `main`. Możesz zweryfikować każdą paczkę przez `sha256sum -c SHA256SUMS`.
+
+### 1. Wersja hostowana (najprostsze)
+
+- GitHub Pages: https://quanmedia.github.io/quantum/
+- Dodatkowe mirrory: Cloudflare Pages / Netlify (patrz niżej)
+
+Działa od razu, PWA można zainstalować przez przeglądarkę ("Dodaj do
+ekranu"). Kamera (skan QR) działa, bo hosting jest pod HTTPS.
+
+### 2. Wersja portable (klik-i-działa, offline, pełna funkcjonalność)
+
+Pobierz z Releases odpowiednią paczkę i rozpakuj:
+
+- `quantum-chat-portable-linux-x86_64.zip`
+- `quantum-chat-portable-macos-aarch64.zip`
+- `quantum-chat-portable-windows-x86_64.zip`
+
+Uruchom `start.sh` (Linux/macOS) lub `start.bat` (Windows). Paczka
+zawiera bundled [`miniserve`](https://github.com/svenstaro/miniserve),
+który startuje mały lokalny serwer na `http://localhost:47821` i
+otwiera domyślną przeglądarkę. `localhost` jest secure context, więc
+kamera i WebCrypto działają end-to-end. Zero instalacji, zero
+zewnętrznego internetu.
+
+### 3. Single-file HTML (pendrive, mail, archiwum)
+
+Pobierz `quantum-chat.html` i kliknij dwa razy — otwiera się w
+przeglądarce jako `file://`. Cały kod aplikacji jest inline w jednym
+pliku. Szyfrowanie, pisanie wiadomości i łączenie się z Nostr relayami
+działa normalnie.
+
+⚠️ **Ograniczenie:** większość przeglądarek blokuje dostęp do kamery
+z `file://`. Oznacza to, że **nie zeskanujesz QR ze skrawka** z tej
+wersji — do pierwszego importu klucza użyj wersji hostowanej, portable
+lub Dockera. Dalsze rozmowy z już zaimportowanym kluczem śmiało w
+single-file.
+
+### 4. Docker (self-host)
+
+```bash
+docker run --rm -p 8080:80 ghcr.io/quanmedia/quantum:rolling
+```
+
+Otwórz `http://localhost:8080`. Obraz multi-arch (amd64 + arm64),
+oparty o `nginx:alpine`, z SPA fallbackiem, gzipem i nagłówkami
+security. Możesz też postawić za własnym reverse proxy z HTTPS.
+
+### 5. Self-host statyczny
+
+Pobierz `quantum-chat-dist.tar.gz` lub `.zip`, rozpakuj pod dowolny
+web server (nginx, caddy, apache, `python3 -m http.server`). Dla SPA
+routing zadbaj o fallback na `index.html` dla 404-ek.
+
+### 6. IPFS
+
+Release zawiera `quantum-chat.car` (CAR file) oraz CID w opisie
+release'a. Zaimportuj lokalnie:
+
+```bash
+ipfs dag import quantum-chat.car
+ipfs pin add <CID>
+```
+
+Albo otwórz przez publiczny gateway: `https://<cid>.ipfs.dweb.link`.
+
+## Quickstart (dev)
 
 ```bash
 npm install
-npm run dev          # http://localhost:5173
-npm run build
+npm run dev              # http://localhost:5173
+npm run build            # domyślny build (base=./)
+npm run build:pages      # base=/quantum/ — pod GitHub Pages
+npm run build:relative   # base=./ — pod Docker/portable/IPFS
+npm run build:single     # jeden plik dist/index.html
 npm run preview
-npm test             # uruchamia testy crypto + transport mock
+npm test                 # testy crypto + transport mock
 ```
-
-Aby kamera (skanowanie QR) działała na urządzeniu mobilnym, hostuj wersję
-zbudowaną pod HTTPS (np. Cloudflare Pages, Vercel, własny serwer z certyfikatem).
 
 ### Pierwszy czat
 
