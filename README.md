@@ -151,7 +151,7 @@ Algorytm szyfrowania:
 - **tylko tekst** — żadnych załączników, edycji, reakcji
 - **brak push notifications** — wymagałyby FCM/APNs (Google/Apple)
 - **brak fingerprintów out-of-band** — można dodać w przyszłej wersji
-- **max 12 osób w grupie** — limit kartki A4
+- **max 6 osób w grupie** — limit wielkości QR (powyżej kod staje się za gęsty do skanowania)
 - **kod amatorski, nie audytowany**
 
 ## Testy
