@@ -2,21 +2,29 @@
 
 ## Deploy branch (READ THIS FIRST)
 
-**Live branch = `claude/distribution-packaging-XOES2`.**
+**Live branch = `claude/p2p-encrypted-chat-app-E7mPX`** (also the default
+branch on origin / HEAD).
 
-It's the only branch the GitHub Pages deploy listens to. The `release.yml`
-workflow triggers on `main` and `claude/distribution-packaging-XOES2`; only
-the latter exists on the remote, and it's what's served at
+This is the *only* branch that auto-deploys. `release.yml` triggers on
+`main` and `claude/p2p-encrypted-chat-app-E7mPX`; `main` doesn't exist yet,
+so in practice everything ships through the latter. It is what's served at
 <https://quanmedia.github.io/quantum/>.
 
 **When shipping any change the user wants live:**
 
 1. Land the work on whatever task branch you've been given
-2. Fast-forward / merge it onto `claude/distribution-packaging-XOES2`
-3. `git push -u origin claude/distribution-packaging-XOES2`
+2. Fast-forward / merge it onto `claude/p2p-encrypted-chat-app-E7mPX`
+3. `git push -u origin claude/p2p-encrypted-chat-app-E7mPX`
 4. The release workflow will build + deploy to Pages automatically
 
-Never push to a different branch expecting it to go live. There is no `main`.
+There is no `main` — the default branch is the deploy branch. Do not push
+to any other branch expecting it to go live.
+
+> Historical note: before 2026-04-08 there was a parallel `claude/
+> distribution-packaging-XOES2` branch that also claimed to be "live".
+> Its content (`distribute` tab, `selfReplicate.ts`, this file) has been
+> merged into the default branch and that branch is now deprecated.
+> Don't push to it, don't merge into it.
 
 ## Build variants
 
