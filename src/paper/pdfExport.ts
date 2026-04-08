@@ -5,7 +5,7 @@ import html2canvas from "html2canvas";
  * Czeka aż wszystkie <img> w drzewie root będą faktycznie gotowe do
  * narysowania na canvasie. html2canvas po cichu zostawia broken-image
  * placeholdery dla obrazków, które jeszcze się nie załadowały — a nasze
- * QR generują się asynchronicznie przez useEffect w QrCode i przy 12
+ * QR generują się asynchronicznie przez useEffect w QrCode i przy kilku
  * sztukach na mobile potrafią nie zdążyć przed capture.
  *
  * Strategia:
