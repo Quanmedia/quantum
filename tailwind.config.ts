@@ -19,7 +19,7 @@ export default {
         // The "terminal-" prefix is kept so we don't have to rename
         // every Tailwind class in the codebase.
         terminal: {
-          bg: "#0a0a0a", // near-black background
+          bg: "#000000", // pure black — matches the logo's background seamlessly
           panel: "#141207", // very dark warm panel
           border: "#3a3000", // dark mustard border
           dim: "#7a6a1a", // muted yellow for secondary text
