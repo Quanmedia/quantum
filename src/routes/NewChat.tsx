@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAppStore, type GenerationResult } from "@/state/store";
 import { Button } from "@/ui/components/Button";
-import { Input } from "@/ui/components/Input";
 import { PaperSheet } from "@/paper/PaperSheet";
 import { exportElementsToPdf } from "@/paper/pdfExport";
 import { validateSlug } from "@/crypto/manifest";
@@ -116,14 +115,33 @@ export function NewChat() {
       {step === 1 && (
         <div className="panel p-6 flex flex-col gap-4 no-print">
           <h2 className="text-terminal-accent uppercase tracking-wider">ile osób w grupie?</h2>
-          <Input
-            type="number"
-            min={2}
-            max={12}
-            value={count}
-            onChange={(e) => updateCount(parseInt(e.target.value || "2", 10))}
-          />
-          <div className="text-xs text-terminal-dim">
+          <div className="flex items-center justify-center gap-4">
+            <button
+              type="button"
+              onClick={() => updateCount(count - 1)}
+              disabled={count <= 2}
+              className="btn text-2xl w-14 h-14 disabled:opacity-30"
+              aria-label="mniej"
+            >
+              −
+            </button>
+            <div
+              className="text-terminal-accent text-5xl font-mono tabular-nums w-16 text-center"
+              aria-live="polite"
+            >
+              {count}
+            </div>
+            <button
+              type="button"
+              onClick={() => updateCount(count + 1)}
+              disabled={count >= 12}
+              className="btn text-2xl w-14 h-14 disabled:opacity-30"
+              aria-label="więcej"
+            >
+              +
+            </button>
+          </div>
+          <div className="text-xs text-terminal-dim text-center">
             2 = czat dwuosobowy. max 12 (limit kartki A4).
           </div>
           <div className="flex justify-end">
