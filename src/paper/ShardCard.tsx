@@ -1,5 +1,6 @@
 import { QrCode } from "@/ui/QrCode";
 import { buildShardUrl } from "@/crypto/shardUrl";
+import { computeGroupId } from "@/crypto/manifest";
 import type { ShardPayload } from "@/state/store";
 
 type Props = {
@@ -10,10 +11,9 @@ type Props = {
 
 /**
  * Pojedyncze pole na kartce A4. Zawiera wszystko, czego potrzebuje uczestnik:
- *  - duży QR z całym ShardPayload (slug + seed + manifest + relays)
+ *  - duży QR z URL-em do apki + zaszyfrowanym shardem w #fragment
  *  - tekstowy backup seeda (na wypadek uszkodzonego QR)
  *  - listę pozostałych slugów
- *  - skróty group_id i wersji
  */
 export function ShardCard({ shard, index, total }: Props) {
   // Encode shard as a URL pointing back to the deployed app with the
@@ -25,7 +25,8 @@ export function ShardCard({ shard, index, total }: Props) {
   const others = shard.manifest.participants
     .filter((p) => p.slug !== shard.mySlug)
     .map((p) => p.slug);
-  const shortGid = shard.groupId.slice(0, 16) + "…";
+  const groupId = computeGroupId(shard.manifest);
+  const shortGid = groupId.slice(0, 16) + "…";
 
   return (
     <div className="border border-dashed border-black p-3 break-inside-avoid flex flex-col gap-2 text-black bg-white">
@@ -41,8 +42,10 @@ export function ShardCard({ shard, index, total }: Props) {
       </div>
 
       <div className="flex justify-center">
-        {/* Q = 25% recovery — paper can be torn, smudged, partially folded */}
-        <QrCode value={shardUrl} size={200} errorCorrection="Q" />
+        {/* M = 15% recovery; niższe niż Q ale mniej modułów = większe
+            piksele w tym samym rozmiarze, lepsze skanowanie.
+            Display 260px daje ~3-4 px/moduł przy skróconym payloadzie. */}
+        <QrCode value={shardUrl} size={260} errorCorrection="M" />
       </div>
 
       <div className="text-[8px] font-mono break-all leading-tight">

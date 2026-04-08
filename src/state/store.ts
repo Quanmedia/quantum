@@ -34,7 +34,9 @@ import {
 export type ShardPayload = {
   v: 1;
   kind: "quantum-shard";
-  groupId: string;
+  // groupId jest deterministyczny z manifestu (hash kanonicznego JSON)
+  // więc nie przenosimy go w shard — recompute'ujemy przy imporcie.
+  // Dzięki temu payload URL / QR jest krótszy.
   mySlug: string;
   mySeed: string; // base32
   manifest: GroupManifest;
@@ -210,7 +212,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     const shards: ShardPayload[] = slugs.map((slug, i) => ({
       v: 1,
       kind: "quantum-shard",
-      groupId,
       mySlug: slug,
       mySeed: exportSeed(identities[i]),
       manifest,
@@ -231,12 +232,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (payload.kind !== "quantum-shard" || payload.v !== 1) {
       throw new Error("invalid shard payload");
     }
-    const recomputed = computeGroupId(payload.manifest);
-    if (recomputed !== payload.groupId) {
-      throw new Error("shard manifest does not match group_id (corrupted or tampered)");
+    // groupId nie jest w shardzie — liczymy z manifestu
+    const groupId = computeGroupId(payload.manifest);
+    // sanity check: slug z shardu musi być w manifeście
+    const participant = payload.manifest.participants.find((p) => p.slug === payload.mySlug);
+    if (!participant) {
+      throw new Error("mySlug not in manifest (corrupted or tampered)");
     }
     const stored: StoredChat = {
-      groupId: payload.groupId,
+      groupId,
       manifest: payload.manifest,
       mySlug: payload.mySlug,
       mySeedB32: payload.mySeed,
@@ -247,8 +251,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
     await saveChat(stored);
     await get().loadAllChats();
-    await get().openChat(payload.groupId);
-    return payload.groupId;
+    await get().openChat(groupId);
+    return groupId;
   },
 
   async sendMessage(groupId: string, text: string) {

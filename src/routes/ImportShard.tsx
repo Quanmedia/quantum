@@ -4,6 +4,7 @@ import { useAppStore, type ShardPayload } from "@/state/store";
 import { Button } from "@/ui/components/Button";
 import { QrScanner } from "@/ui/QrScanner";
 import { parseShardFromText } from "@/crypto/shardUrl";
+import { computeGroupId } from "@/crypto/manifest";
 
 type Mode = "scan" | "paste";
 
@@ -100,7 +101,7 @@ export function ImportShard() {
               slot: <span className="text-terminal-accent">@{preview.mySlug}</span>
             </div>
             <div className="text-xs text-terminal-dim font-mono break-all">
-              group: {preview.groupId}
+              group: {computeGroupId(preview.manifest)}
             </div>
           </div>
           <div className="text-xs">

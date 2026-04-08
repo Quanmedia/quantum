@@ -6,7 +6,7 @@ import { Input } from "@/ui/components/Input";
 import { PaperSheet } from "@/paper/PaperSheet";
 import { exportElementToPdf } from "@/paper/pdfExport";
 import { validateSlug } from "@/crypto/manifest";
-import { DEFAULT_RELAYS } from "@/transport/relays";
+import { CORE_RELAYS } from "@/transport/relays";
 import { randomSlugs } from "@/data/slugPool";
 
 type Step = 1 | 2 | 3 | 4;
@@ -19,7 +19,7 @@ export function NewChat() {
   const [step, setStep] = useState<Step>(1);
   const [count, setCount] = useState(2);
   const [slugs, setSlugs] = useState<string[]>(() => randomSlugs(2));
-  const [relaysText, setRelaysText] = useState(DEFAULT_RELAYS.join("\n"));
+  const [relaysText, setRelaysText] = useState(CORE_RELAYS.join("\n"));
   const [gen, setGen] = useState<GenerationResult | null>(null);
   const [chosenSlug, setChosenSlug] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
