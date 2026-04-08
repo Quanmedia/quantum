@@ -30,15 +30,14 @@
  * --- Kompresja ---
  *
  * Po kompaktowaniu jeszcze przelatujemy przez `deflate-raw` (zlib bez
- * nagłówka) i dopiero wynik bazujemy 64. Dla 12-osobowej grupy JSON
- * ~1820 bajtów kompresuje do ~600-800 bajtów (~60-70% redukcji), bo
- * struktura ma duże powtórzenia (`"s":`, `"e":`, `"x":` × 12 +
+ * nagłówka) i dopiero wynik bazujemy 64. Dla 6-osobowej grupy JSON
+ * ~900 bajtów kompresuje do ~300-450 bajtów (~50-65% redukcji), bo
+ * struktura ma duże powtórzenia (`"s":`, `"e":`, `"x":` × 6 +
  * powtarzający się alfabet base32).
  *
- * Dzięki temu QR dla 12 osób spada z ~161 modułów na bok (version 38)
- * do ~93-117 (version 22-25), co przy tym samym rozmiarze fizycznym
- * daje 2-3× większe piksele na moduł — istotna różnica między
- * "ledwo skanowalne" a "skanowane od strzału".
+ * Dzięki temu QR dla 6 osób mieści się w komfortowej version ~15-18,
+ * co przy tym samym rozmiarze fizycznym daje duże piksele na moduł —
+ * skanowalność "od strzału" nawet z przeciętnej kamery telefonu.
  *
  * Format: `#z=<base64url(deflate-raw(utf8(json)))>`
  *
