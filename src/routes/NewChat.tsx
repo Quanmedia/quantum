@@ -4,7 +4,7 @@ import { useAppStore, type GenerationResult } from "@/state/store";
 import { Button } from "@/ui/components/Button";
 import { Input } from "@/ui/components/Input";
 import { PaperSheet } from "@/paper/PaperSheet";
-import { exportElementToPdf } from "@/paper/pdfExport";
+import { exportElementsToPdf } from "@/paper/pdfExport";
 import { validateSlug } from "@/crypto/manifest";
 import { CORE_RELAYS } from "@/transport/relays";
 import { randomSlugs } from "@/data/slugPool";
@@ -76,7 +76,11 @@ export function NewChat() {
     if (!sheetRef.current) return;
     setBusy(true);
     try {
-      await exportElementToPdf(sheetRef.current, `quantum-${gen!.groupId.slice(0, 8)}.pdf`);
+      // Każda `.paper-page` to osobna kartka A4 → osobna strona w PDF.
+      const pages = Array.from(
+        sheetRef.current.querySelectorAll<HTMLElement>(".paper-page"),
+      );
+      await exportElementsToPdf(pages, `quantum-${gen!.groupId.slice(0, 8)}.pdf`);
     } finally {
       setBusy(false);
     }

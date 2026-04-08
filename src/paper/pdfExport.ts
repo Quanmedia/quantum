@@ -1,24 +1,44 @@
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
 
-/** Renderuje element DOM jako PDF A4 portrait. */
-export async function exportElementToPdf(element: HTMLElement, filename: string): Promise<void> {
-  const canvas = await html2canvas(element, {
-    // High scale so QR codes (and any text) stay crisp when the rasterised
-    // image is embedded in the PDF. 3 is a good balance between sharpness
-    // and PDF size for an A4 page with a few QR codes.
-    scale: 3,
-    backgroundColor: "#ffffff",
-    useCORS: true,
-  });
-  const imgData = canvas.toDataURL("image/png");
+/**
+ * Renderuje listę elementów DOM jako wielostronicowy PDF A4 portrait.
+ * Każdy element = jedna strona PDF. Użyteczne dla paper-sheet z wieloma
+ * kartkami (2x2 kart na stronę, multi-page dla dużych grup).
+ */
+export async function exportElementsToPdf(
+  pages: HTMLElement[],
+  filename: string,
+): Promise<void> {
+  if (pages.length === 0) return;
+
   const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
-  // skalowanie do szerokości strony
-  const ratio = canvas.height / canvas.width;
-  const w = pageW;
-  const h = Math.min(pageH, w * ratio);
-  pdf.addImage(imgData, "PNG", 0, 0, w, h);
+
+  for (let i = 0; i < pages.length; i++) {
+    const canvas = await html2canvas(pages[i], {
+      // High scale so QR codes (and any text) stay crisp when the rasterised
+      // image is embedded in the PDF.
+      scale: 3,
+      backgroundColor: "#ffffff",
+      useCORS: true,
+    });
+    const imgData = canvas.toDataURL("image/png");
+    const ratio = canvas.height / canvas.width;
+    const w = pageW;
+    const h = Math.min(pageH, w * ratio);
+    if (i > 0) pdf.addPage();
+    pdf.addImage(imgData, "PNG", 0, 0, w, h);
+  }
+
   pdf.save(filename);
+}
+
+/** Legacy wrapper — pojedynczy element jako jednostronicowy PDF. */
+export async function exportElementToPdf(
+  element: HTMLElement,
+  filename: string,
+): Promise<void> {
+  return exportElementsToPdf([element], filename);
 }

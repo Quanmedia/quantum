@@ -5,47 +5,76 @@ type Props = {
   shards: ShardPayload[];
 };
 
+const CARDS_PER_PAGE = 4;
+
+function chunk<T>(arr: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
 /**
- * Layout A4 z N polami w siatce. Klasa `paper-sheet` jest jedyną częścią
- * widoczną przy drukowaniu (patrz @media print w styles/index.css).
+ * Wielostronicowy layout A4. Zamiast ciskać 12 kart w 3 kolumny i
+ * oddawać skanerom QR ledwo 1.6 px/moduł, dzielimy na strony po 4 karty
+ * (2x2). Każda karta dostaje realną przestrzeń, QR jest duży i czytelny.
+ *
+ * Każda `.paper-page` ma sztywne wymiary A4 i CSS print page-break-after,
+ * więc drukowanie naturalnie rozkłada na wiele kartek. PDF export
+ * iteruje po `.paper-page` elementach.
  */
 export function PaperSheet({ shards }: Props) {
-  const n = shards.length;
-  const cols = n <= 2 ? 1 : n <= 6 ? 2 : 3;
+  const pages = chunk(shards, CARDS_PER_PAGE);
+  const totalPages = pages.length;
 
   return (
-    <div
-      className="paper-sheet bg-white text-black p-4 mx-auto"
-      style={{
-        width: "210mm",
-        minHeight: "297mm",
-      }}
-    >
-      <div className="text-center mb-3">
-        <div className="text-lg font-bold uppercase tracking-widest">
-          ▣ quantum :: paper key ceremony
-        </div>
-        <div className="text-[10px] text-gray-700">
-          rozetnij wzdłuż linii — każdy uczestnik bierze swój skrawek — zniszcz
-          niewykorzystane sloty
-        </div>
-      </div>
+    <div className="paper-sheet">
+      {pages.map((pageShards, pageIdx) => (
+        <div
+          key={pageIdx}
+          className="paper-page bg-white text-black mx-auto"
+          style={{
+            width: "210mm",
+            height: "297mm",
+            padding: "10mm",
+            display: "flex",
+            flexDirection: "column",
+            boxSizing: "border-box",
+            marginBottom: pageIdx < totalPages - 1 ? "8mm" : 0,
+          }}
+        >
+          <div className="text-center mb-3">
+            <div className="text-lg font-bold uppercase tracking-widest">
+              ◆ quantum :: paper key ceremony
+            </div>
+            <div className="text-[10px] text-gray-700">
+              rozetnij wzdłuż linii — każdy uczestnik bierze swój skrawek — zniszcz
+              niewykorzystane sloty
+              {totalPages > 1 && ` · strona ${pageIdx + 1}/${totalPages}`}
+            </div>
+          </div>
 
-      <div
-        className="grid gap-3"
-        style={{
-          gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-        }}
-      >
-        {shards.map((s, i) => (
-          <ShardCard key={s.mySlug} shard={s} index={i} total={n} />
-        ))}
-      </div>
+          <div
+            className="grid gap-4"
+            style={{
+              gridTemplateColumns: "1fr 1fr",
+            }}
+          >
+            {pageShards.map((s, i) => (
+              <ShardCard
+                key={s.mySlug}
+                shard={s}
+                index={pageIdx * CARDS_PER_PAGE + i}
+                total={shards.length}
+              />
+            ))}
+          </div>
 
-      <div className="text-[9px] text-gray-700 mt-4 text-center">
-        skrawek = pełny dostęp do konwersacji · trzymaj go bezpiecznie ·
-        zagubiony skrawek = wykluczony uczestnik
-      </div>
+          <div className="text-[9px] text-gray-700 mt-auto pt-3 text-center">
+            skrawek = pełny dostęp do konwersacji · trzymaj go bezpiecznie ·
+            zagubiony skrawek = wykluczony uczestnik
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
