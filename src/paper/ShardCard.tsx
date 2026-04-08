@@ -30,15 +30,20 @@ export function ShardCard({ shard, index, total }: Props) {
 
   return (
     <div className="border border-dashed border-black p-2 break-inside-avoid flex flex-col gap-1 text-black bg-white">
-      <div className="flex items-center justify-between text-[9px] uppercase tracking-wider">
-        <span>
+      {/* Połączony header: meta po bokach, @slug w środku jako wizualny środek
+          ciężkości. Wcześniejszy oddzielny `<div>@slug</div>` z border-t/b
+          zżerał ~22px wysokości karty bez powodu — slug i tak był prawie
+          jedyną dużą rzeczą na tym pasku. */}
+      <div className="flex items-center justify-between gap-2 border-b border-black pb-1">
+        <span className="text-[8px] uppercase tracking-wider whitespace-nowrap">
           slot {index + 1}/{total}
         </span>
-        <span>quantum v1</span>
-      </div>
-
-      <div className="text-center font-bold text-sm border-t border-b border-black leading-tight">
-        @{shard.mySlug}
+        <span className="font-bold text-sm leading-none truncate">
+          @{shard.mySlug}
+        </span>
+        <span className="text-[8px] uppercase tracking-wider whitespace-nowrap">
+          quantum v1
+        </span>
       </div>
 
       <div className="flex justify-center">
@@ -47,10 +52,14 @@ export function ShardCard({ shard, index, total }: Props) {
             – duże grupy (≥7) → L (7%), bo M nie mieści payloadu
               (12 osób ≈ 2500 znaków, M kapuje ~2331 bajtów byte-mode)
             QrCode i tak ma auto-degrade jako safety net, ale lepiej trafiać
-            od razu w prawidłowy poziom. */}
+            od razu w prawidłowy poziom.
+            340px ≈ 90mm fizycznie na A4 — maks jaki zmieści się w karcie
+            (95mm szer.) z minimalnym marginesem. Dla 12-os. grupy z L
+            correction (~150 modułów/bok) daje ~0.6mm/moduł, co skanery
+            łykają bez problemu. */}
         <QrCode
           value={shardUrl}
-          size={300}
+          size={340}
           errorCorrection={total <= 6 ? "M" : "L"}
         />
       </div>
