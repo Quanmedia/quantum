@@ -42,11 +42,17 @@ export function ShardCard({ shard, index, total }: Props) {
       </div>
 
       <div className="flex justify-center">
-        {/* M = 15% recovery; niższe niż Q ale mniej modułów = większe
-            piksele w tym samym rozmiarze, lepsze skanowanie.
-            300px w 2x2 gridzie A4 (~95mm szer. karty) daje ~3.5-4 px/moduł
-            nawet dla 12-osobowej grupy. */}
-        <QrCode value={shardUrl} size={300} errorCorrection="M" />
+        {/* Wybór error correction wedle wielkości grupy:
+            – małe grupy (≤6) ≈ 1500 znaków → M (15%) z dużym marginesem
+            – duże grupy (≥7) → L (7%), bo M nie mieści payloadu
+              (12 osób ≈ 2500 znaków, M kapuje ~2331 bajtów byte-mode)
+            QrCode i tak ma auto-degrade jako safety net, ale lepiej trafiać
+            od razu w prawidłowy poziom. */}
+        <QrCode
+          value={shardUrl}
+          size={300}
+          errorCorrection={total <= 6 ? "M" : "L"}
+        />
       </div>
 
       <div className="text-[8px] font-mono break-all leading-tight">
