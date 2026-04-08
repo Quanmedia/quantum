@@ -43,6 +43,15 @@ export function NewChat() {
     setSlugs(randomSlugs(count));
   }
 
+  function rerollSlot(i: number) {
+    // Wyklucz wszystkie pozostałe sloty, żeby nie dostać duplikatu.
+    const others = slugs.filter((_, j) => j !== i);
+    const [picked] = randomSlugs(1, others);
+    const next = [...slugs];
+    next[i] = picked;
+    setSlugs(next);
+  }
+
   function setSlug(i: number, value: string) {
     const next = [...slugs];
     next[i] = value.toLowerCase().replace(/[^a-z0-9_-]/g, "");
@@ -134,19 +143,33 @@ export function NewChat() {
           </div>
           <div className="grid grid-cols-2 gap-2">
             {slugs.map((s, i) => (
-              <Input
-                key={i}
-                label={`slot ${i + 1}`}
-                value={s}
-                onChange={(e) => setSlug(i, e.target.value)}
-                placeholder="kapibara"
-                maxLength={32}
-              />
+              <div key={i} className="flex flex-col">
+                <span className="block text-xs uppercase tracking-wider text-terminal-dim mb-1">
+                  slot {i + 1}
+                </span>
+                <div className="flex gap-1">
+                  <input
+                    className="input flex-1 min-w-0"
+                    value={s}
+                    onChange={(e) => setSlug(i, e.target.value)}
+                    placeholder="kapibara"
+                    maxLength={32}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => rerollSlot(i)}
+                    title="wylosuj inny slug dla tego slotu"
+                    className="btn px-2 py-0 shrink-0"
+                  >
+                    ↻
+                  </button>
+                </div>
+              </div>
             ))}
           </div>
           <div className="flex justify-end">
             <Button onClick={rerollSlugs} className="text-xs">
-              ↻ wylosuj ponownie
+              ↻ wylosuj wszystkie
             </Button>
           </div>
 
