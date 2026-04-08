@@ -124,10 +124,6 @@ export function ShardCard({ shard, index, total }: Props) {
         <div>group: {shortGid}</div>
         <div>relays: {shard.manifest.relays.length}</div>
       </div>
-
-      <div className="text-[6px] text-center border-t border-black pt-0.5 mt-auto">
-        ✂ — — — — — — — — — — ✂
-      </div>
     </div>
   );
 }

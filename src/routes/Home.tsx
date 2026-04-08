@@ -16,7 +16,7 @@ export function Home() {
       <img
         src={`${import.meta.env.BASE_URL}logo.png`}
         alt="Quantum — don't tread on freedom"
-        className="w-full max-w-xs mx-auto my-2 select-none"
+        className="w-full max-w-lg mx-auto my-2 select-none"
         style={{ imageRendering: "pixelated" }}
         draggable={false}
       />
