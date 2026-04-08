@@ -1,5 +1,5 @@
 /**
- * Pula 200 śmiesznych jednowyrazowych slugów do losowego dobierania
+ * Pula ~250 śmiesznych jednowyrazowych slugów do losowego dobierania
  * przy tworzeniu nowego czatu. Wszystkie pasują do regexa
  * `[a-z0-9_-]{2,32}` (bez polskich znaków diakrytycznych).
  *
@@ -227,6 +227,70 @@ export const SLUG_POOL: readonly string[] = [
   "zlewak",
   "miotla",
   "garnek",
+
+  // --- expansion pack +50 ---
+
+  // więcej zwierzaków
+  "susel",
+  "jez",
+  "sowa",
+  "kret",
+  "swistak",
+  "krab",
+  "homar",
+  "kalmar",
+  "meduza",
+  "slimak",
+  "motyl",
+  "biedronka",
+  "koliber",
+  "tukan",
+  "flaming",
+
+  // więcej mitycznych
+  "feniks",
+  "syrena",
+  "jednorozec",
+  "hydra",
+  "kraken",
+
+  // żywioły / natura
+  "wulkan",
+  "gejzer",
+  "lodowiec",
+  "tecza",
+  "wodospad",
+  "kaktus",
+  "paproc",
+  "szyszka",
+  "blyskawica",
+
+  // więcej tech / hacker culture
+  "wifi",
+  "perl",
+  "tetris",
+  "pacman",
+  "saper",
+  "emacs",
+  "vim",
+  "linux",
+
+  // picie i jedzenie
+  "kakao",
+  "lemoniada",
+  "piwo",
+  "herbata",
+  "miod",
+  "konfitura",
+
+  // mieszkaniowe absurdy
+  "parasol",
+  "doniczka",
+  "dywan",
+  "mlotek",
+  "krzeslo",
+  "zegarek",
+  "tosty",
 ];
 
 /**
