@@ -9,3 +9,4 @@ dev-dist/
 .idea/
 coverage/
 .vitest/
+*.tsbuildinfo
