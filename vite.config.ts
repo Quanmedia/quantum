@@ -14,7 +14,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "autoUpdate",
-      includeAssets: ["favicon.svg", "icon-192.png", "icon-512.png"],
+      includeAssets: ["favicon.svg", "snake.svg", "icon-192.png", "icon-512.png"],
       manifest: {
         name: "Quantum Chat",
         short_name: "Quantum",

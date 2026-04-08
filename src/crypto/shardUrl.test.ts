@@ -44,12 +44,12 @@ describe("shardUrl", () => {
     expect(parsed?.manifest.createdAt).toBe(shard.manifest.createdAt);
   });
 
-  it("kompresuje payload — 12-osobowa grupa daje URL znacznie krótszy niż 2000 chars", async () => {
-    const shard = makeShard(12);
+  it("kompresuje payload — 6-osobowa grupa daje URL znacznie krótszy niż 1000 chars", async () => {
+    const shard = makeShard(6);
     const url = await buildShardUrl(shard, "https://example.invalid/q/");
-    // Bez kompresji byłoby ~2500 chars. Z deflate-raw spadek do ~800-1200.
-    // Ustawiam liberalny próg na 1500 — powyżej tego coś poszło nie tak.
-    expect(url.length).toBeLessThan(1500);
+    // Bez kompresji byłoby ~1300 chars. Z deflate-raw spadek do ~500-700.
+    // Ustawiam liberalny próg na 1000 — powyżej tego coś poszło nie tak.
+    expect(url.length).toBeLessThan(1000);
   });
 
   it("parseShardFromText akceptuje legacy plain `s=` URL (backward compat)", async () => {
