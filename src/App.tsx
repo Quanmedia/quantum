@@ -4,6 +4,7 @@ import { Home } from "./routes/Home";
 import { NewChat } from "./routes/NewChat";
 import { ImportShard } from "./routes/ImportShard";
 import { Chat } from "./routes/Chat";
+import { Distribute } from "./routes/Distribute";
 import { Settings } from "./routes/Settings";
 import { useAppStore } from "./state/store";
 import { takePendingShardFromLocation } from "./crypto/shardUrl";
@@ -78,6 +79,16 @@ export default function App() {
             chats
           </Link>
           <Link
+            to="/distribute"
+            className={
+              location.pathname === "/distribute"
+                ? "text-terminal-accent"
+                : "text-terminal-dim"
+            }
+          >
+            distribute
+          </Link>
+          <Link
             to="/settings"
             className={
               location.pathname === "/settings" ? "text-terminal-accent" : "text-terminal-dim"
@@ -98,6 +109,7 @@ export default function App() {
           <Route path="/new" element={<NewChat />} />
           <Route path="/import" element={<ImportShard />} />
           <Route path="/chat/:groupId" element={<Chat />} />
+          <Route path="/distribute" element={<Distribute />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>
       </main>
