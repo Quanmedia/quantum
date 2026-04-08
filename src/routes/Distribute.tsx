@@ -178,13 +178,13 @@ export function Distribute() {
         </div>
         <pre className="input font-mono text-[11px] whitespace-pre-wrap select-all">
 {`docker run --rm -p 8080:80 \\
-  ghcr.io/quanmedia/quantum:rolling`}
+  ghcr.io/<owner>/quantum:rolling`}
         </pre>
         <div>
           <Button
             onClick={() =>
               copy(
-                "docker run --rm -p 8080:80 ghcr.io/quanmedia/quantum:rolling",
+                "docker run --rm -p 8080:80 ghcr.io/<owner>/quantum:rolling",
                 "docker",
               )
             }
@@ -203,7 +203,7 @@ export function Distribute() {
           chcesz. tak samo robi CI — bez żadnej magii.
         </div>
         <pre className="input font-mono text-[11px] whitespace-pre-wrap select-all">
-{`git clone git@github.com:quanmedia/quantum.git
+{`git clone git@github.com:<owner>/quantum.git
 cd quantum
 npm install
 npm run build            # dist/ pod dowolny static host

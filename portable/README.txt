@@ -37,5 +37,5 @@ Files in this archive
   README.txt             this file
 
 License: MIT (Quantum Chat) + MIT (miniserve). Source:
-  https://github.com/quanmedia/quantum
+  (this bundle was built from an anonymous fork of Quantum Chat)
   https://github.com/svenstaro/miniserve

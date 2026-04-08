@@ -7,8 +7,9 @@ branch on origin / HEAD).
 
 This is the *only* branch that auto-deploys. `release.yml` triggers on
 `main` and `claude/p2p-encrypted-chat-app-E7mPX`; `main` doesn't exist yet,
-so in practice everything ships through the latter. It is what's served at
-<https://quanmedia.github.io/quantum/>.
+so in practice everything ships through the latter. It is what GitHub Pages
+serves for whatever fork you happen to be working in
+(`https://<owner>.github.io/quantum/`).
 
 **When shipping any change the user wants live:**
 

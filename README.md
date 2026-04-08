@@ -31,7 +31,8 @@ pushu na `main`. Możesz zweryfikować każdą paczkę przez `sha256sum -c SHA25
 
 ### 1. Wersja hostowana (najprostsze)
 
-- GitHub Pages: https://quanmedia.github.io/quantum/
+- GitHub Pages: `https://<owner>.github.io/quantum/` (URL zależy od fork-a /
+  mirrora, z którego korzystasz)
 - Dodatkowe mirrory: Cloudflare Pages / Netlify (patrz niżej)
 
 Działa od razu, PWA można zainstalować przez przeglądarkę ("Dodaj do
@@ -68,8 +69,10 @@ single-file.
 ### 4. Docker (self-host)
 
 ```bash
-docker run --rm -p 8080:80 ghcr.io/quanmedia/quantum:rolling
+docker run --rm -p 8080:80 ghcr.io/<owner>/quantum:rolling
 ```
+
+(podmień `<owner>` na właściciela repo / rejestru, z którego ciągniesz obraz)
 
 Otwórz `http://localhost:8080`. Obraz multi-arch (amd64 + arm64),
 oparty o `nginx:alpine`, z SPA fallbackiem, gzipem i nagłówkami
