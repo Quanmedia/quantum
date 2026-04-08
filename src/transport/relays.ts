@@ -22,3 +22,19 @@ export const DEFAULT_RELAYS: string[] = [
   "wss://relay.nostr.bg",
   "wss://nostr.fmt.wiz.biz",
 ];
+
+/**
+ * Minimalny zestaw relay-ów zapisywany W MANIFEŚCIE grupy (a więc
+ * częścią hashu groupId). Świadomie krótki, żeby QR kod z shardem był
+ * mniejszy i łatwiej skanowalny.
+ *
+ * Lokalnie każdy uczestnik i tak subskrybuje ten zestaw PLUS swoje
+ * własne `extraRelays` PLUS `globalRelays` z Settings (domyślnie
+ * cały DEFAULT_RELAYS), więc wybór 3 relay-ów tutaj nie ogranicza
+ * realnej dostępności — daje jedynie wspólny "startowy" punkt.
+ */
+export const CORE_RELAYS: string[] = [
+  "wss://relay.damus.io",
+  "wss://nos.lol",
+  "wss://relay.primal.net",
+];
