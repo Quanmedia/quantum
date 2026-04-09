@@ -80,7 +80,7 @@ export function Distribute() {
     <div className="p-4 max-w-2xl w-full mx-auto flex flex-col gap-6">
       <section className="panel p-4 flex flex-col gap-3">
         <h2 className="text-terminal-accent uppercase tracking-wider">
-          rozdaj quantuma
+          rozdaj Quantum
         </h2>
         <div className="text-xs text-terminal-dim leading-relaxed">
           repo jest na razie prywatne, więc aplikacja roznosi się sama —
@@ -128,7 +128,7 @@ export function Distribute() {
           )}
           <div className="text-[10px] text-terminal-dim">
             eksport działa best-effort przy dynamicznych importach; dla
-            tej budowy quantum trzyma cały kod w jednym chunku, więc
+            tej budowy Quantum trzyma cały kod w jednym chunku, więc
             wynik powinien działać 1:1 z aktualnie uruchomioną wersją.
           </div>
         </div>

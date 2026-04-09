@@ -76,7 +76,7 @@ export function Settings() {
       </section>
 
       <section className="text-xs text-terminal-dim text-center">
-        quantum chat · v0.1 · zero serwerów · zero kont · zero zaufania
+        Quantum Chat · v0.1 · zero serwerów · zero kont · zero zaufania
       </section>
     </div>
   );
