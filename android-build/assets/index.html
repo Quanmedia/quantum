@@ -2,86 +2,18 @@
 <html lang="pl">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Quantum Chat - Debug</title>
-    <style>
-      body { background: #000; color: #0f0; font-family: monospace; font-size: 14px; padding: 10px; margin: 0; }
-      #debug { white-space: pre-wrap; word-break: break-all; max-height: 80vh; overflow-y: auto; }
-      .err { color: #f44; }
-      .warn { color: #ff0; }
-      .info { color: #0ff; }
-    </style>
-    <script>
-      var debugEl;
-      function log(msg, cls) {
-        if (!debugEl) debugEl = document.getElementById('debug');
-        if (debugEl) {
-          var line = document.createElement('div');
-          line.className = cls || 'info';
-          line.textContent = new Date().toLocaleTimeString() + ' ' + msg;
-          debugEl.appendChild(line);
-          debugEl.scrollTop = debugEl.scrollHeight;
-        }
-      }
-
-      // Catch all errors
-      window.onerror = function(msg, src, line, col, err) {
-        log('ERROR: ' + msg + ' at ' + src + ':' + line + ':' + col, 'err');
-        return false;
-      };
-      window.addEventListener('unhandledrejection', function(e) {
-        log('PROMISE REJECT: ' + (e.reason ? (e.reason.stack || e.reason) : e), 'err');
-      });
-
-      // Override console
-      var origLog = console.log, origErr = console.error, origWarn = console.warn;
-      console.log = function() { origLog.apply(console, arguments); log('LOG: ' + Array.from(arguments).join(' ')); };
-      console.error = function() { origErr.apply(console, arguments); log('ERR: ' + Array.from(arguments).join(' '), 'err'); };
-      console.warn = function() { origWarn.apply(console, arguments); log('WARN: ' + Array.from(arguments).join(' '), 'warn'); };
-    </script>
-  </head>
-  <body>
-    <div id="debug"><div class="info">== Quantum Debug Console ==</div></div>
-    <script>
-      log('Page loaded, UA: ' + navigator.userAgent);
-      log('Location: ' + window.location.href);
-      log('Protocol: ' + window.location.protocol);
-
-      // Test asset loading
-      log('Testing asset fetch...');
-      fetch('./assets/index-C6dLO9_y.css')
-        .then(function(r) { log('CSS fetch: ' + r.status + ' ' + r.statusText + ' type=' + r.headers.get('content-type')); })
-        .catch(function(e) { log('CSS fetch FAILED: ' + e, 'err'); });
-
-      fetch('./assets/index-Dcgabw_l.js')
-        .then(function(r) { log('JS fetch: ' + r.status + ' ' + r.statusText + ' type=' + r.headers.get('content-type')); return r.text(); })
-        .then(function(t) { log('JS size: ' + t.length + ' chars, starts with: ' + t.substring(0, 100)); })
-        .catch(function(e) { log('JS fetch FAILED: ' + e, 'err'); });
-
-      // Try loading the actual app after 3 seconds
-      setTimeout(function() {
-        log('Attempting to load app module...');
-        var s = document.createElement('script');
-        s.type = 'module';
-        s.src = './assets/index-Dcgabw_l.js';
-        s.onerror = function(e) { log('MODULE LOAD ERROR: ' + JSON.stringify(e.type || e), 'err'); };
-        s.onload = function() { log('Module script loaded OK!'); };
-        document.head.appendChild(s);
-      }, 1000);
-
-      // Check if root div exists after 5s
-      setTimeout(function() {
-        var root = document.getElementById('root');
-        if (root) {
-          log('Root div children: ' + root.innerHTML.length + ' chars');
-          if (root.innerHTML.length === 0) log('Root is EMPTY - React did not render', 'err');
-        }
-        log('Document title: ' + document.title);
-        log('Scripts on page: ' + document.scripts.length);
-      }, 5000);
-    </script>
-    <hr style="border-color:#333;margin:10px 0">
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Quantum" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <title>Quantum Chat</title>
+    <script type="module" crossorigin src="/assets/index-g6re9soY.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-C6dLO9_y.css">
+  <body class="bg-terminal-bg text-terminal-fg font-mono">
     <div id="root"></div>
-    <link rel="stylesheet" href="./assets/index-C6dLO9_y.css">
   </body>
 </html>

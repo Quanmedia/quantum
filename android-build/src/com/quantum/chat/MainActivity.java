@@ -96,7 +96,8 @@ public class MainActivity extends Activity {
         });
 
         // Load via fake HTTPS so ES modules work
-        webView.loadUrl(BASE_URL + "index.html");
+        // Use bare BASE_URL (no index.html) so React Router sees path "/"
+        webView.loadUrl(BASE_URL);
     }
 
     private String guessMime(String path) {
