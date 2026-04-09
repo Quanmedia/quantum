@@ -1,6 +1,6 @@
 // GIPHY API integration for GIF search & trending
 // Free API key: https://developers.giphy.com/dashboard/
-const GIPHY_API_KEY = "dc6zaTOxFJmzC";
+const GIPHY_API_KEY = "SlQGJnyMCqZk22QIVNVK94YZpJjdfqv4";
 
 const BASE = "https://api.giphy.com/v1/gifs";
 
