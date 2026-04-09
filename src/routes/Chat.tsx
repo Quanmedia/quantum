@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useAppStore } from "@/state/store";
 import { Button } from "@/ui/components/Button";
+import { GifPicker } from "@/ui/components/GifPicker";
+import { formatGifMessage, parseGifMessage } from "@/gif/api";
 
 export function Chat() {
   const { groupId = "" } = useParams();
@@ -12,6 +14,7 @@ export function Chat() {
 
   const [text, setText] = useState("");
   const [showParticipants, setShowParticipants] = useState(false);
+  const [showGifPicker, setShowGifPicker] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -50,6 +53,15 @@ export function Chat() {
     setText("");
     try {
       await sendMessage(groupId, trimmed);
+    } catch (err: any) {
+      alert("send failed: " + err.message);
+    }
+  }
+
+  async function onSendGif(url: string) {
+    setShowGifPicker(false);
+    try {
+      await sendMessage(groupId, formatGifMessage(url));
     } catch (err: any) {
       alert("send failed: " + err.message);
     }
@@ -127,7 +139,25 @@ export function Chat() {
                     minute: "2-digit",
                   })}
                 </div>
-                <div className="whitespace-pre-wrap break-words text-sm">{m.text}</div>
+                {(() => {
+                  const gifUrl = parseGifMessage(m.text);
+                  if (gifUrl) {
+                    return (
+                      <img
+                        src={gifUrl}
+                        alt="GIF"
+                        className="max-w-full mt-1 rounded"
+                        style={{ maxHeight: "200px" }}
+                        loading="lazy"
+                      />
+                    );
+                  }
+                  return (
+                    <div className="whitespace-pre-wrap break-words text-sm">
+                      {m.text}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           );
@@ -136,9 +166,26 @@ export function Chat() {
 
       <form
         onSubmit={onSend}
-        className="border-t border-terminal-border p-2 flex gap-2 no-print shrink-0"
+        className="border-t border-terminal-border p-2 flex gap-2 no-print shrink-0 relative"
         style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
       >
+        {showGifPicker && (
+          <GifPicker
+            onSelect={onSendGif}
+            onClose={() => setShowGifPicker(false)}
+          />
+        )}
+        <button
+          type="button"
+          onClick={() => setShowGifPicker((v) => !v)}
+          className={`px-2 py-1 border text-xs font-bold self-end shrink-0 ${
+            showGifPicker
+              ? "border-terminal-accent text-terminal-accent"
+              : "border-terminal-border text-terminal-dim hover:text-terminal-accent hover:border-terminal-accent"
+          }`}
+        >
+          GIF
+        </button>
         <textarea
           className="input flex-1 min-h-10 max-h-32 resize-none"
           placeholder="napisz wiadomość…"
