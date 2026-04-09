@@ -29,20 +29,20 @@ export function QrScanner({ onResult, onError }: Props) {
 
     (async () => {
       try {
-        const c = await reader.decodeFromVideoDevice(
-          undefined,
+        const c = await reader.decodeFromConstraints(
+          {
+            video: {
+              facingMode: "environment",
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+          },
           videoEl!,
           (result) => {
             if (stopped) return;
             if (result) {
               onResultRef.current(result.getText());
             }
-            // Per-frame decode errors (NotFoundException, ChecksumException,
-            // FormatException) są normalne — znaczą tylko "ta klatka nie
-            // miała jeszcze czytelnego QR". @zxing nie zawsze zachowuje
-            // err.name po minifikacji, więc cicho łykamy wszystko.
-            // Prawdziwe błędy (brak uprawnień, brak kamery) lecą przez
-            // zewnętrzny try/catch wokół decodeFromVideoDevice.
           },
         );
         // Jeśli cleanup odpalił zanim async przypisał controls,
