@@ -69,7 +69,7 @@ export default function App() {
             style={{ imageRendering: "pixelated" }}
             draggable={false}
           />
-          quantum
+          Quantum
         </Link>
         <nav className="text-xs uppercase tracking-wider flex gap-4">
           <Link

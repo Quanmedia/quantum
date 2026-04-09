@@ -45,7 +45,7 @@ export function PaperSheet({ shards }: Props) {
         >
           <div className="text-center mb-2">
             <div className="text-base font-bold uppercase tracking-widest leading-tight">
-              ◆ quantum :: paper key ceremony
+              ◆ Quantum :: paper key ceremony
             </div>
             <div className="text-[9px] text-gray-700 leading-tight">
               rozetnij wzdłuż linii — każdy uczestnik bierze swój skrawek — zniszcz
