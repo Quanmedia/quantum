@@ -16,6 +16,9 @@ import {
 import { base32ToBytes } from "@/crypto/encoding";
 import { NostrTransport } from "@/transport/nostr";
 import { DEFAULT_RELAYS } from "@/transport/relays";
+import { isSignalMessage } from "@/media/parse";
+import { fileToBase64, randomId, type SignalPayload } from "@/media/types";
+import { PeerConnection, getMicStream } from "@/transport/webrtc";
 import {
   appendMessage,
   getSettings,
@@ -60,6 +63,19 @@ type ChatRuntime = {
   unsubscribe?: () => void;
 };
 
+export type RtcSession = {
+  id: string;
+  groupId: string;
+  peerSlug: string;
+  direction: "out" | "in";
+  state: "ringing" | "connecting" | "connected" | "ended";
+  pc: PeerConnection | null;
+  localStream: MediaStream | null;
+  remoteStream: MediaStream | null;
+  muted: boolean;
+  offer?: RTCSessionDescriptionInit;
+};
+
 // Limit wielkości seenNonces - isFresh odcina i tak >7 dni, więc parę
 // tysięcy wpisów w zupełności pokrywa okno anti-replay.
 const SEEN_NONCES_CAP = 5000;
@@ -95,6 +111,15 @@ type AppState = {
   sendMessage: (groupId: string, text: string) => Promise<void>;
   setNick: (groupId: string, slug: string, nick: string) => Promise<void>;
   deleteChat: (groupId: string) => Promise<void>;
+
+  // Media & voice calls
+  rtcSessions: Record<string, RtcSession>;
+  sendFile: (groupId: string, file: File) => Promise<void>;
+  sendVoice: (groupId: string, blob: Blob, duration: number) => Promise<void>;
+  startCall: (groupId: string, targetSlug: string) => Promise<void>;
+  answerCall: (sessionId: string) => Promise<void>;
+  endCall: (sessionId: string) => void;
+  toggleMute: (sessionId: string) => void;
 };
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -102,6 +127,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   chats: {},
   globalRelays: DEFAULT_RELAYS,
   transport: null,
+  rtcSessions: {},
 
   async init() {
     if (get().initialized) return;
@@ -193,6 +219,14 @@ export const useAppStore = create<AppState>((set, get) => ({
           myId: runtime!.identity,
           packet,
         });
+        // Signaling messages (voice calls) — handle separately, not shown in chat
+        if (isSignalMessage(decrypted.plaintext)) {
+          try {
+            const sig = JSON.parse(decrypted.plaintext) as SignalPayload;
+            handleSignal(groupId, sig);
+          } catch { /* malformed signal */ }
+          return;
+        }
         const stored: StoredMessage = {
           id: decrypted.nonce,
           groupId,
@@ -351,4 +385,235 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { chats: next };
     });
   },
+
+  // ---- Media & voice calls ----
+
+  async sendFile(groupId: string, file: File) {
+    const data = await fileToBase64(file);
+    const payload = JSON.stringify({
+      _q: "file",
+      id: randomId(),
+      name: file.name,
+      mime: file.type || "application/octet-stream",
+      size: file.size,
+      data,
+    });
+    await get().sendMessage(groupId, payload);
+  },
+
+  async sendVoice(groupId: string, blob: Blob, duration: number) {
+    const data = await fileToBase64(blob);
+    const payload = JSON.stringify({
+      _q: "voice",
+      id: randomId(),
+      dur: Math.round(duration * 10) / 10,
+      mime: blob.type || "audio/webm",
+      data,
+    });
+    await get().sendMessage(groupId, payload);
+  },
+
+  async startCall(groupId: string, targetSlug: string) {
+    const r = get().chats[groupId];
+    if (!r) throw new Error("chat not open");
+
+    const sid = randomId();
+    const localStream = await getMicStream();
+
+    const sendSig = (type: SignalPayload["type"], payload: unknown) => {
+      const msg: SignalPayload = {
+        _q: "signal", sid,
+        from: r.chat.mySlug, to: targetSlug,
+        type, payload,
+      };
+      get().sendMessage(groupId, JSON.stringify(msg)).catch(() => undefined);
+    };
+
+    const pc = new PeerConnection({
+      onIceCandidate: (c) => sendSig("ice", c.toJSON()),
+      onTrack: (_track, stream) => {
+        set((s) => ({
+          rtcSessions: {
+            ...s.rtcSessions,
+            [sid]: { ...s.rtcSessions[sid], remoteStream: stream, state: "connected" as const },
+          },
+        }));
+      },
+      onStateChange: (state) => {
+        if (state === "disconnected" || state === "failed") {
+          get().endCall(sid);
+        }
+      },
+    });
+
+    localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+    const offer = await pc.createOffer();
+
+    const session: RtcSession = {
+      id: sid, groupId, peerSlug: targetSlug,
+      direction: "out", state: "ringing",
+      pc, localStream, remoteStream: null, muted: false,
+    };
+    set((s) => ({ rtcSessions: { ...s.rtcSessions, [sid]: session } }));
+    sendSig("call", offer);
+  },
+
+  async answerCall(sessionId: string) {
+    const session = get().rtcSessions[sessionId];
+    if (!session || session.state !== "ringing" || !session.offer) return;
+
+    const r = get().chats[session.groupId];
+    if (!r) return;
+
+    const localStream = await getMicStream();
+
+    const sendSig = (type: SignalPayload["type"], payload: unknown) => {
+      const msg: SignalPayload = {
+        _q: "signal", sid: sessionId,
+        from: r.chat.mySlug, to: session.peerSlug,
+        type, payload,
+      };
+      get().sendMessage(session.groupId, JSON.stringify(msg)).catch(() => undefined);
+    };
+
+    const pc = new PeerConnection({
+      onIceCandidate: (c) => sendSig("ice", c.toJSON()),
+      onTrack: (_track, stream) => {
+        set((s) => ({
+          rtcSessions: {
+            ...s.rtcSessions,
+            [sessionId]: { ...s.rtcSessions[sessionId], remoteStream: stream, state: "connected" as const },
+          },
+        }));
+      },
+      onStateChange: (state) => {
+        if (state === "disconnected" || state === "failed") {
+          get().endCall(sessionId);
+        }
+      },
+    });
+
+    localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+    const answer = await pc.acceptOffer(session.offer);
+
+    set((s) => ({
+      rtcSessions: {
+        ...s.rtcSessions,
+        [sessionId]: { ...s.rtcSessions[sessionId], state: "connecting" as const, pc, localStream },
+      },
+    }));
+    sendSig("answer-sdp", answer);
+  },
+
+  endCall(sessionId: string) {
+    const session = get().rtcSessions[sessionId];
+    if (!session) return;
+
+    // Send hangup signal to the peer
+    const r = get().chats[session.groupId];
+    if (r && session.state !== "ended") {
+      const msg: SignalPayload = {
+        _q: "signal", sid: sessionId,
+        from: r.chat.mySlug, to: session.peerSlug,
+        type: "hangup", payload: null,
+      };
+      get().sendMessage(session.groupId, JSON.stringify(msg)).catch(() => undefined);
+    }
+
+    session.pc?.close();
+    session.localStream?.getTracks().forEach((t) => t.stop());
+    set((s) => ({
+      rtcSessions: {
+        ...s.rtcSessions,
+        [sessionId]: { ...s.rtcSessions[sessionId], state: "ended" as const, pc: null },
+      },
+    }));
+    setTimeout(() => {
+      set((s) => {
+        const next = { ...s.rtcSessions };
+        delete next[sessionId];
+        return { rtcSessions: next };
+      });
+    }, 2000);
+  },
+
+  toggleMute(sessionId: string) {
+    const session = get().rtcSessions[sessionId];
+    if (!session?.localStream) return;
+    const muted = !session.muted;
+    session.localStream.getAudioTracks().forEach((t) => { t.enabled = !muted; });
+    set((s) => ({
+      rtcSessions: {
+        ...s.rtcSessions,
+        [sessionId]: { ...s.rtcSessions[sessionId], muted },
+      },
+    }));
+  },
 }));
+
+// ---- WebRTC signaling handler (hoisted, called from subscriber) ----
+
+function handleSignal(groupId: string, sig: SignalPayload): void {
+  const state = useAppStore.getState();
+  const mySlug = state.chats[groupId]?.chat.mySlug;
+  if (!mySlug || sig.to !== mySlug) return;
+
+  switch (sig.type) {
+    case "call": {
+      const session: RtcSession = {
+        id: sig.sid,
+        groupId,
+        peerSlug: sig.from,
+        direction: "in",
+        state: "ringing",
+        pc: null,
+        localStream: null,
+        remoteStream: null,
+        muted: false,
+        offer: sig.payload as RTCSessionDescriptionInit,
+      };
+      useAppStore.setState((s) => ({
+        rtcSessions: { ...s.rtcSessions, [sig.sid]: session },
+      }));
+      break;
+    }
+    case "answer-sdp": {
+      const session = state.rtcSessions[sig.sid];
+      if (!session?.pc) return;
+      session.pc.acceptAnswer(sig.payload as RTCSessionDescriptionInit);
+      useAppStore.setState((s) => ({
+        rtcSessions: {
+          ...s.rtcSessions,
+          [sig.sid]: { ...s.rtcSessions[sig.sid], state: "connecting" as const },
+        },
+      }));
+      break;
+    }
+    case "ice": {
+      const session = state.rtcSessions[sig.sid];
+      if (!session?.pc) return;
+      session.pc.addIceCandidate(sig.payload as RTCIceCandidateInit);
+      break;
+    }
+    case "hangup": {
+      const session = state.rtcSessions[sig.sid];
+      if (!session) return;
+      session.pc?.close();
+      session.localStream?.getTracks().forEach((t) => t.stop());
+      useAppStore.setState((s) => ({
+        rtcSessions: {
+          ...s.rtcSessions,
+          [sig.sid]: { ...s.rtcSessions[sig.sid], state: "ended" as const, pc: null },
+        },
+      }));
+      setTimeout(() => {
+        useAppStore.setState((s) => {
+          const next = { ...s.rtcSessions };
+          delete next[sig.sid];
+          return { rtcSessions: next };
+        });
+      }, 2000);
+      break;
+    }
+  }
+}
