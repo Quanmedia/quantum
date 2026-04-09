@@ -1,6 +1,9 @@
 package com.quantum.chat;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -20,8 +23,10 @@ public class MainActivity extends Activity {
 
     private static final String ASSET_HOST = "appassets.local";
     private static final String BASE_URL = "https://" + ASSET_HOST + "/";
+    private static final int CAMERA_PERMISSION_REQUEST = 1001;
 
     private WebView webView;
+    private PermissionRequest pendingPermissionRequest;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -32,6 +37,13 @@ public class MainActivity extends Activity {
             WindowManager.LayoutParams.FLAG_FULLSCREEN
         );
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        // Request camera permission upfront on Android 6+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
+            }
+        }
 
         webView = new WebView(this);
         setContentView(webView);
@@ -53,13 +65,11 @@ public class MainActivity extends Activity {
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
 
-                // Intercept requests to our fake HTTPS host and serve from assets
                 if (url.startsWith(BASE_URL)) {
                     String path = url.substring(BASE_URL.length());
                     if (path.isEmpty() || path.equals("/")) {
                         path = "index.html";
                     }
-                    // Remove query string and fragment
                     int q = path.indexOf('?');
                     if (q != -1) path = path.substring(0, q);
                     int h = path.indexOf('#');
@@ -70,7 +80,7 @@ public class MainActivity extends Activity {
                         String mimeType = guessMime(path);
                         return new WebResourceResponse(mimeType, "UTF-8", is);
                     } catch (IOException e) {
-                        // Asset not found, fall through
+                        // Asset not found
                     }
                 }
 
@@ -86,18 +96,37 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
+                // WebView asks for camera/mic - check Android permission first
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                         request.grant(request.getResources());
+                    } else {
+                        // Save request and ask Android for permission
+                        pendingPermissionRequest = request;
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
                     }
-                });
+                } else {
+                    request.grant(request.getResources());
+                }
             }
         });
 
-        // Load via fake HTTPS so ES modules work
-        // Use bare BASE_URL (no index.html) so React Router sees path "/"
         webView.loadUrl(BASE_URL);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == CAMERA_PERMISSION_REQUEST) {
+            if (pendingPermissionRequest != null) {
+                if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    pendingPermissionRequest.grant(pendingPermissionRequest.getResources());
+                } else {
+                    pendingPermissionRequest.deny();
+                }
+                pendingPermissionRequest = null;
+            }
+        }
     }
 
     private String guessMime(String path) {
