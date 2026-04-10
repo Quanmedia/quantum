@@ -2,91 +2,18 @@
 <html lang="pl">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Quantum Debug</title>
-    <style>
-      body { background: #000; color: #0f0; font-family: monospace; font-size: 13px; padding: 8px; margin: 0; }
-      #d { white-space: pre-wrap; word-break: break-all; }
-      .e { color: #f44; } .w { color: #ff0; } .i { color: #0ff; }
-    </style>
-    <script>
-      var D;
-      function L(m,c){if(!D)D=document.getElementById('d');var l=document.createElement('div');l.className=c||'i';l.textContent=new Date().toLocaleTimeString()+' '+m;D.appendChild(l);D.scrollTop=99999;}
-      window.onerror=function(m,s,l,c,e){L('ERR: '+m+' @'+s+':'+l,'e');};
-      window.addEventListener('unhandledrejection',function(e){L('REJECT: '+(e.reason&&e.reason.stack||e.reason||e),'e');});
-      var _l=console.log,_e=console.error,_w=console.warn;
-      console.log=function(){_l.apply(console,arguments);L('LOG: '+[].slice.call(arguments).join(' '));};
-      console.error=function(){_e.apply(console,arguments);L('ERR: '+[].slice.call(arguments).join(' '),'e');};
-      console.warn=function(){_w.apply(console,arguments);L('WARN: '+[].slice.call(arguments).join(' '),'w');};
-    </script>
-  </head>
-  <body>
-    <div id="d"><div class="i">== S25 Debug ==</div></div>
-    <script>
-      L('UA: '+navigator.userAgent);
-      L('URL: '+location.href);
-      L('Proto: '+location.protocol);
-      L('Origin: '+location.origin);
-
-      // Test fetch
-      fetch('./assets/index-C6dLO9_y.css').then(function(r){L('CSS: '+r.status);}).catch(function(e){L('CSS FAIL: '+e,'e');});
-
-      // Find the actual JS bundle name
-      var scripts = document.querySelectorAll('link[rel="stylesheet"]');
-      L('Stylesheets in page: '+scripts.length);
-
-      // Try fetching the root
-      fetch('./').then(function(r){return r.text();}).then(function(t){
-        L('Root fetch OK, length='+t.length);
-        // Extract JS filename from the HTML
-        var m = t.match(/src="([^"]*index[^"]*)"/);
-        if(m) {
-          L('Found JS: '+m[1]);
-          fetch(m[1]).then(function(r){L('JS fetch: '+r.status+' type='+r.headers.get('content-type'));return r.text();})
-            .then(function(t){L('JS size: '+t.length);})
-            .catch(function(e){L('JS FAIL: '+e,'e');});
-        } else {
-          L('No JS bundle found in HTML','w');
-        }
-      }).catch(function(e){L('Root fetch FAIL: '+e,'e');});
-
-      // Try module load after 2s
-      setTimeout(function(){
-        L('Loading real app...');
-        fetch('./').then(function(r){return r.text();}).then(function(html){
-          // Parse and inject the real page
-          var parser = new DOMParser();
-          var doc = parser.parseFromString(html, 'text/html');
-          // Get script src
-          var scriptEl = doc.querySelector('script[type="module"]');
-          var cssEl = doc.querySelector('link[rel="stylesheet"]');
-          if(cssEl){
-            var link = document.createElement('link');
-            link.rel='stylesheet';link.href=cssEl.getAttribute('href');
-            document.head.appendChild(link);
-            L('CSS injected: '+link.href);
-          }
-          // Add root div
-          var root = document.createElement('div');
-          root.id='root';
-          document.body.appendChild(root);
-          if(scriptEl){
-            var s = document.createElement('script');
-            s.type='module';s.src=scriptEl.getAttribute('src');
-            s.onerror=function(e){L('MODULE ERR: '+JSON.stringify(e),'e');};
-            s.onload=function(){L('MODULE OK');};
-            document.head.appendChild(s);
-            L('Script injected: '+s.src);
-          }
-        }).catch(function(e){L('App load FAIL: '+e,'e');});
-      }, 2000);
-
-      // Check root after 8s
-      setTimeout(function(){
-        var r=document.getElementById('root');
-        if(r)L('Root children: '+(r.innerHTML.length)+' chars'+(r.innerHTML.length===0?' EMPTY - React did not render':''));
-        else L('No #root element!','e');
-      },8000);
-    </script>
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Quantum" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <title>Quantum Chat</title>
+    <script type="module" crossorigin src="/assets/index-BNW7oFDg.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-C6dLO9_y.css">
+  <body class="bg-terminal-bg text-terminal-fg font-mono">
+    <div id="root"></div>
   </body>
 </html>

@@ -7,8 +7,13 @@ import path from "node:path";
 const baseUrl = process.env.VITE_BASE_URL || "./";
 const singleFile = process.env.VITE_SINGLE_FILE === "1";
 
+const buildTarget = process.env.VITE_BUILD_TARGET || "modules";
+
 export default defineConfig({
   base: baseUrl,
+  build: {
+    target: buildTarget,
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
