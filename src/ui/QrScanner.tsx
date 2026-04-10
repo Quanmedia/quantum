@@ -10,10 +10,6 @@ export function QrScanner({ onResult, onError }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Refy na callbacki, żeby effect NIE miał ich w deps. Gdyby miał,
-  // każdy re-render rodzica (inline arrow functions w ImportShard)
-  // tworzyłby nowe referencje i restartował kamerę — ZXing nie zdąża
-  // wtedy nawet zdekodować jednej klatki.
   const onResultRef = useRef(onResult);
   const onErrorRef = useRef(onError);
   useEffect(() => {
@@ -27,26 +23,38 @@ export function QrScanner({ onResult, onError }: Props) {
     let stopped = false;
     let controls: { stop: () => void } | null = null;
 
+    const callback = (result: any) => {
+      if (stopped) return;
+      if (result) {
+        onResultRef.current(result.getText());
+      }
+    };
+
     (async () => {
       try {
-        const c = await reader.decodeFromConstraints(
-          {
-            video: {
-              facingMode: "environment",
-              width: { ideal: 1920, min: 1280 },
-              height: { ideal: 1080, min: 720 },
+        // Try back camera with good resolution first
+        let c: { stop: () => void };
+        try {
+          c = await reader.decodeFromConstraints(
+            {
+              video: {
+                facingMode: "environment",
+                width: { ideal: 1920 },
+                height: { ideal: 1080 },
+              },
             },
-          },
-          videoEl!,
-          (result) => {
-            if (stopped) return;
-            if (result) {
-              onResultRef.current(result.getText());
-            }
-          },
-        );
-        // Jeśli cleanup odpalił zanim async przypisał controls,
-        // natychmiast zatrzymaj nowo uzyskaną kamerę, żeby nie leakowała.
+            videoEl!,
+            callback,
+          );
+        } catch {
+          // Fallback: any camera, no resolution constraints (old WebView)
+          c = await reader.decodeFromConstraints(
+            { video: true },
+            videoEl!,
+            callback,
+          );
+        }
+
         if (stopped) {
           c.stop();
         } else {
@@ -62,7 +70,6 @@ export function QrScanner({ onResult, onError }: Props) {
     return () => {
       stopped = true;
       controls?.stop();
-      // dodatkowo zwalniamy strumień jeśli pozostał
       const stream = videoEl?.srcObject as MediaStream | null;
       stream?.getTracks().forEach((t) => t.stop());
     };
