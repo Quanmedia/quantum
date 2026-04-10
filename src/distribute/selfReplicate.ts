@@ -361,6 +361,20 @@ export async function buildStandaloneHtml(
   // (we've now absorbed them).
   entryScripts.forEach((s) => s.remove());
 
+  // 3b. Normalize BASE_URL in the registry. The live build may use an
+  // absolute base like "/quantum/" which is baked into every compiled
+  // `import.meta.env.BASE_URL` reference. In the standalone file these
+  // paths must be relative ("./") so that router basenames, dynamic URL
+  // construction, and any remaining asset references resolve correctly
+  // from file:// or any other origin.
+  const compiledBase = import.meta.env.BASE_URL; // e.g. "/quantum/"
+  if (compiledBase && compiledBase !== "./" && compiledBase !== "/") {
+    const baseRe = new RegExp(escapeRegex(compiledBase), "g");
+    for (const name of Object.keys(registry)) {
+      registry[name] = registry[name].replace(baseRe, "./");
+    }
+  }
+
   // 4. Inline icons, apple-touch-icon, and <img> as data URIs.
   const iconLinks = Array.from(
     doc.querySelectorAll<HTMLLinkElement>(

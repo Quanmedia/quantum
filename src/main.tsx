@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter, HashRouter } from "react-router-dom";
 import App from "./App";
 import "./styles/index.css";
 
@@ -14,14 +14,22 @@ if (typeof window !== "undefined" && "serviceWorker" in navigator) {
     });
 }
 
-// Vite injects the base URL at build time. Strip the trailing slash so
-// react-router treats "/quantum" the same as "/quantum/".
-const basename = import.meta.env.BASE_URL.replace(/\/$/, "");
+// Standalone / file:// detection. Self-replicated HTML opened via
+// double-click uses file:// where BrowserRouter can't match routes
+// (the pathname is the OS file path, not an app route). HashRouter
+// puts the route in the URL fragment (#/) which works everywhere.
+const isFileProtocol =
+  typeof window !== "undefined" && window.location.protocol === "file:";
+
+const Router = isFileProtocol ? HashRouter : BrowserRouter;
+const basename = isFileProtocol
+  ? ""
+  : import.meta.env.BASE_URL.replace(/\/$/, "");
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <BrowserRouter basename={basename}>
+    <Router basename={basename}>
       <App />
-    </BrowserRouter>
+    </Router>
   </React.StrictMode>,
 );
