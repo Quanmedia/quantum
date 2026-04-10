@@ -78,24 +78,29 @@ async function readAll(reader: ReadableStreamDefaultReader<Uint8Array>): Promise
 }
 
 async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
-  // Bez Blob, bo jsdom Blob nie ma `.stream()` — w testach by się sypło.
-  // Bezpośrednie pisanie do CompressionStream działa wszędzie gdzie API
-  // jest dostępne (Chrome 80+, Safari 16.4+, Firefox 113+, Node 18+).
-  // Cast do BufferSource: Uint8Array<ArrayBufferLike> nie jest przypisywalne
-  // do BufferSource w nowszych typach TS, ale runtime tego nie sprawdza.
-  const cs = new CompressionStream("deflate-raw");
-  const writer = cs.writable.getWriter();
-  void writer.write(bytes as unknown as BufferSource);
-  void writer.close();
-  return readAll(cs.readable.getReader());
+  if (typeof CompressionStream !== "undefined") {
+    const cs = new CompressionStream("deflate-raw");
+    const writer = cs.writable.getWriter();
+    void writer.write(bytes as unknown as BufferSource);
+    void writer.close();
+    return readAll(cs.readable.getReader());
+  }
+  // Fallback for old browsers (Chrome <80)
+  const { deflateSync } = await import("fflate");
+  return deflateSync(bytes);
 }
 
 async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
-  const ds = new DecompressionStream("deflate-raw");
-  const writer = ds.writable.getWriter();
-  void writer.write(bytes as unknown as BufferSource);
-  void writer.close();
-  return readAll(ds.readable.getReader());
+  if (typeof DecompressionStream !== "undefined") {
+    const ds = new DecompressionStream("deflate-raw");
+    const writer = ds.writable.getWriter();
+    void writer.write(bytes as unknown as BufferSource);
+    void writer.close();
+    return readAll(ds.readable.getReader());
+  }
+  // Fallback for old browsers (Chrome <80)
+  const { inflateSync } = await import("fflate");
+  return inflateSync(bytes);
 }
 
 type CompactParticipant = {
