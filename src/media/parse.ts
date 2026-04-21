@@ -22,6 +22,10 @@ export function isSignalMessage(text: string): boolean {
   return text.startsWith('{"_q":"signal"');
 }
 
+export function isPresenceMessage(text: string): boolean {
+  return text.startsWith('{"_q":"presence"');
+}
+
 export function isFile(msg: StructuredMessage): msg is FilePayload {
   return msg._q === "file";
 }

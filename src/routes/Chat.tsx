@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
-import { useAppStore, type RtcSession } from "@/state/store";
+import { useAppStore, type RtcSession, PRESENCE_ONLINE_THRESHOLD_MS } from "@/state/store";
 import { Button } from "@/ui/components/Button";
 import { GifPicker } from "@/ui/components/GifPicker";
 import { formatGifMessage, parseGifMessage } from "@/gif/api";
@@ -29,8 +29,17 @@ export function Chat() {
   const [showParticipants, setShowParticipants] = useState(false);
   const [showGifPicker, setShowGifPicker] = useState(false);
   const [sending, setSending] = useState(false);
+  // Tick, który odświeża widok obecności co ~10s - inaczej peer który
+  // zamilkł nie zgasłby na UI, bo żadne store'owe zdarzenie nie trigger'uje
+  // re-rendera samym upływem czasu.
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowTick(Date.now()), 10_000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     openChat(groupId).catch(() => undefined);
@@ -121,6 +130,20 @@ export function Chat() {
     return chat.nicks[slug] ? `${chat.nicks[slug]} (@${slug})` : `@${slug}`;
   }
 
+  function isOnline(slug: string): boolean {
+    // Własny slug traktujemy jako online póki czat jest otwarty - heartbeat
+    // leci co 25s, ale nie chcemy migotania między wysyłkami.
+    if (slug === chat.mySlug) return !!runtime.unsubscribe;
+    const last = runtime.presence[slug] || 0;
+    return nowTick - last < PRESENCE_ONLINE_THRESHOLD_MS;
+  }
+
+  const onlineCount = chat.manifest.participants.reduce(
+    (n, p) => (isOnline(p.slug) ? n + 1 : n),
+    0,
+  );
+  const offlineCount = chat.manifest.participants.length - onlineCount;
+
   async function onSend(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = text.trim();
@@ -200,7 +223,19 @@ export function Chat() {
           <div className="text-terminal-accent text-sm">
             @{chat.mySlug}{" "}
             <span className="text-terminal-dim text-xs">
-              · {chat.manifest.participants.length} osob
+              · {chat.manifest.participants.length} osob ·{" "}
+            </span>
+            <span
+              className={
+                onlineCount === chat.manifest.participants.length
+                  ? "text-green-400 text-xs"
+                  : onlineCount > 1
+                    ? "text-yellow-400 text-xs"
+                    : "text-terminal-dim text-xs"
+              }
+              title={`${onlineCount} online, ${offlineCount} offline`}
+            >
+              {onlineCount}/{chat.manifest.participants.length} online
             </span>
           </div>
           <div className="text-[10px] text-terminal-dim font-mono truncate">
@@ -230,41 +265,66 @@ export function Chat() {
         <div className="panel m-2 p-3 text-xs no-print">
           <div className="uppercase tracking-wider text-terminal-dim mb-2">uczestnicy</div>
           <ul className="space-y-1">
-            {chat.manifest.participants.map((p) => (
-              <li key={p.slug} className="flex items-center gap-2">
-                <span
-                  className={
-                    p.slug === chat.mySlug
-                      ? "text-terminal-accent w-32"
-                      : "text-terminal-fg w-32"
-                  }
-                >
-                  @{p.slug}
-                </span>
-                <input
-                  className="input flex-1"
-                  placeholder="lokalny nick (opcjonalny)"
-                  value={chat.nicks[p.slug] || ""}
-                  onChange={(e) => setNick(groupId, p.slug, e.target.value)}
-                />
-                {p.slug !== chat.mySlug && chat.manifest.participants.length > 2 && !activeCall && (
-                  <button
-                    className="text-[10px] text-terminal-dim hover:text-terminal-accent border border-terminal-border px-1"
-                    onClick={() => startCall(groupId, p.slug).catch((err: unknown) => {
-                      const msg = err instanceof Error ? err.message : String(err);
-                      alert("Blad: " + msg);
-                    })}
+            {chat.manifest.participants.map((p) => {
+              const online = isOnline(p.slug);
+              return (
+                <li key={p.slug} className="flex items-center gap-2">
+                  <span
+                    className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                      online ? "bg-green-400" : "bg-terminal-dim opacity-50"
+                    }`}
+                    title={online ? "online" : "offline"}
+                    aria-label={online ? "online" : "offline"}
+                  />
+                  <span
+                    className={
+                      p.slug === chat.mySlug
+                        ? "text-terminal-accent w-32"
+                        : online
+                          ? "text-terminal-fg w-32"
+                          : "text-terminal-dim w-32"
+                    }
                   >
-                    CALL
-                  </button>
-                )}
-              </li>
-            ))}
+                    @{p.slug}
+                  </span>
+                  <input
+                    className="input flex-1"
+                    placeholder="lokalny nick (opcjonalny)"
+                    value={chat.nicks[p.slug] || ""}
+                    onChange={(e) => setNick(groupId, p.slug, e.target.value)}
+                  />
+                  {p.slug !== chat.mySlug && chat.manifest.participants.length > 2 && !activeCall && (
+                    <button
+                      className="text-[10px] text-terminal-dim hover:text-terminal-accent border border-terminal-border px-1"
+                      onClick={() => startCall(groupId, p.slug).catch((err: unknown) => {
+                        const msg = err instanceof Error ? err.message : String(err);
+                        alert("Blad: " + msg);
+                      })}
+                    >
+                      CALL
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
           <div className="text-[10px] text-terminal-dim mt-2">
             slug jest immutable i kryptograficznie podpisany przez manifest. nick jest tylko
-            twoim lokalnym przezwiskiem.
+            twoim lokalnym przezwiskiem. zielona kropka = peer aktywny na wspolnym relayu
+            w ciagu ostatniej minuty.
           </div>
+        </div>
+      )}
+
+      {/* Sync disclaimer — widoczny dopóki ktokolwiek jest offline. */}
+      {offlineCount > 0 && (
+        <div className="mx-2 mt-2 px-3 py-2 border border-yellow-400/40 bg-yellow-400/5 text-[11px] text-yellow-400 no-print">
+          uwaga: transport jest ephemeralny (kind 20000 na relayach nostra).
+          tylko peer-y z otwartym czatem dostaja wiadomosci na zywo — offline peer-y
+          NIE zsynchronizuja ich pozniej.{" "}
+          {offlineCount === 1
+            ? `1 uczestnik jest teraz offline.`
+            : `${offlineCount} uczestnikow jest teraz offline.`}
         </div>
       )}
 

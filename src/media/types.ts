@@ -34,6 +34,14 @@ export type SignalPayload = {
   payload: unknown;  // SDP, ICE candidate, etc.
 };
 
+// Cichy heartbeat rozsyłany co kilkadziesiąt sekund przez otwarty czat,
+// zęby peer-y mogły wywnioskować kto jest "online" na wspólnym relayu.
+// Nie zapisujemy go w IndexedDB ani nie renderujemy — czysty sygnał obecności.
+export type PresencePayload = {
+  _q: "presence";
+  from: string;
+};
+
 export type StructuredMessage = FilePayload | VoicePayload | SignalPayload;
 
 // ---- constants ----

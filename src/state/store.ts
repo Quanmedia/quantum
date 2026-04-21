@@ -16,8 +16,13 @@ import {
 import { base32ToBytes } from "@/crypto/encoding";
 import { NostrTransport } from "@/transport/nostr";
 import { DEFAULT_RELAYS } from "@/transport/relays";
-import { isSignalMessage } from "@/media/parse";
-import { fileToBase64, randomId, type SignalPayload } from "@/media/types";
+import { isPresenceMessage, isSignalMessage } from "@/media/parse";
+import {
+  fileToBase64,
+  randomId,
+  type PresencePayload,
+  type SignalPayload,
+} from "@/media/types";
 import { PeerConnection, getMicStream } from "@/transport/webrtc";
 import {
   appendMessage,
@@ -60,7 +65,11 @@ type ChatRuntime = {
   // kartach, jedna karta wygrywa atomowy insert w IDB i sąsiednie karty
   // nigdy nie aktualizują swojego Zustand state.
   seenNonces: Set<string>;
+  // Ostatnio widziane timestampy per slug (in-memory, per-tab). UI wylicza
+  // z tego "online/offline" porównując z Date.now() - ONLINE_THRESHOLD_MS.
+  presence: Record<string, number>;
   unsubscribe?: () => void;
+  presenceTimer?: ReturnType<typeof setInterval>;
 };
 
 export type RtcSession = {
@@ -80,6 +89,12 @@ export type RtcSession = {
 // tysięcy wpisów w zupełności pokrywa okno anti-replay.
 const SEEN_NONCES_CAP = 5000;
 
+// Heartbeat wysyłany co tyle ms przez otwarty czat.
+const PRESENCE_HEARTBEAT_MS = 25_000;
+// Peer jest uznawany za online jeżeli widzieliśmy od niego cokolwiek
+// (heartbeat lub wiadomość) w ciągu ostatnich tylu ms.
+export const PRESENCE_ONLINE_THRESHOLD_MS = 60_000;
+
 function rememberNonce(runtime: ChatRuntime, nonce: string): void {
   if (runtime.seenNonces.has(nonce)) return;
   runtime.seenNonces.add(nonce);
@@ -88,6 +103,29 @@ function rememberNonce(runtime: ChatRuntime, nonce: string): void {
     const oldest = runtime.seenNonces.values().next().value;
     if (oldest !== undefined) runtime.seenNonces.delete(oldest);
   }
+}
+
+// Aktualizuje timestamp obecności dla peera i wpycha nowy obiekt presence
+// do Zustand, żeby UI się re-renderował. Wołane zarówno z heartbeatów
+// presence jak i ze zwykłych wiadomości / signali.
+function bumpPresence(
+  setState: (fn: (s: AppState) => Partial<AppState> | AppState) => void,
+  groupId: string,
+  slug: string,
+  ts: number,
+): void {
+  setState((s) => {
+    const cur = s.chats[groupId];
+    if (!cur) return s;
+    const prev = cur.presence[slug] || 0;
+    if (prev >= ts) return s;
+    return {
+      chats: {
+        ...s.chats,
+        [groupId]: { ...cur, presence: { ...cur.presence, [slug]: ts } },
+      },
+    };
+  });
 }
 
 type AppState = {
@@ -154,6 +192,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const open = Object.values(get().chats);
     for (const c of open) {
       c.unsubscribe?.();
+      if (c.presenceTimer) clearInterval(c.presenceTimer);
       await get().openChat(c.chat.groupId);
     }
   },
@@ -172,6 +211,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         // powtórne dostarczenie z relaya (replay) jest wtedy odrzucane tanio,
         // bez czekania na dedup w cur.messages.find.
         seenNonces: new Set(messages.map((m) => m.id)),
+        presence: {},
       };
     }
     set({ chats: runtime });
@@ -192,6 +232,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         identity: id,
         messages,
         seenNonces: new Set(messages.map((m) => m.id)),
+        presence: {},
       };
     }
 
@@ -219,6 +260,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           myId: runtime!.identity,
           packet,
         });
+        // Każda świeża odszyfrowana ramka to dowód obecności nadawcy.
+        bumpPresence(set, groupId, decrypted.fromSlug, decrypted.ts);
+        // Heartbeat presence — nic więcej do zrobienia, nie zapisujemy.
+        if (isPresenceMessage(decrypted.plaintext)) {
+          return;
+        }
         // Signaling messages (voice calls) — handle separately, not shown in chat
         if (isSignalMessage(decrypted.plaintext)) {
           try {
@@ -254,6 +301,28 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     runtime.unsubscribe = unsubscribe;
+
+    // Presence heartbeat — startujemy po subskrypcji. Robimy jeden ping
+    // od razu, żeby inne karty/peer-y zobaczyły nas bez czekania na tick.
+    const doPing = () => {
+      const r = get().chats[groupId];
+      if (!r) return;
+      const payload: PresencePayload = { _q: "presence", from: r.chat.mySlug };
+      const packet = encryptMessage({
+        manifest: r.chat.manifest,
+        groupId,
+        senderSlug: r.chat.mySlug,
+        senderId: r.identity,
+        plaintext: JSON.stringify(payload),
+      });
+      rememberNonce(r, packet.nonce);
+      get().transport?.publish(topic, JSON.stringify(packet)).catch(() => undefined);
+      // Od razu aktualizujemy własny slug, żeby UI nie migał przed pierwszym echem.
+      bumpPresence(set, groupId, r.chat.mySlug, packet.ts);
+    };
+    doPing();
+    runtime.presenceTimer = setInterval(doPing, PRESENCE_HEARTBEAT_MS);
+
     set((s) => ({ chats: { ...s.chats, [groupId]: runtime! } }));
   },
 
@@ -261,9 +330,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const r = get().chats[groupId];
     if (!r) return;
     r.unsubscribe?.();
+    if (r.presenceTimer) clearInterval(r.presenceTimer);
     set((s) => {
       const next = { ...s.chats };
-      next[groupId] = { ...r, unsubscribe: undefined };
+      next[groupId] = { ...r, unsubscribe: undefined, presenceTimer: undefined };
       return { chats: next };
     });
   },
@@ -378,6 +448,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   async deleteChat(groupId: string) {
     const r = get().chats[groupId];
     r?.unsubscribe?.();
+    if (r?.presenceTimer) clearInterval(r.presenceTimer);
     await dbDeleteChat(groupId);
     set((s) => {
       const next = { ...s.chats };
