@@ -43,13 +43,26 @@ jobs:
           echo "$MULTI_REPO_PAT" | gh auth login --with-token
           gh auth setup-git
 
-      - name: Run Claude Code
-        id: claude
+      - name: Run Claude Code (Subscription Max — OAuth)
+        if: vars.CLAUDE_MODE != 'api'
+        id: claude_sub
         uses: anthropics/claude-code-action@v1
         env:
           GH_TOKEN: ${{ secrets.MULTI_REPO_PAT || secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.MULTI_REPO_PAT || secrets.GITHUB_TOKEN }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          show_full_output: true
+          claude_args: '--permission-mode bypassPermissions'
+
+      - name: Run Claude Code (API — pay-per-token)
+        if: vars.CLAUDE_MODE == 'api'
+        id: claude_api
+        uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ secrets.MULTI_REPO_PAT || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.MULTI_REPO_PAT || secrets.GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        with:
           show_full_output: true
           claude_args: '--permission-mode bypassPermissions'
