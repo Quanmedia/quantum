@@ -1,10 +1,6 @@
 name: Release
 
 on:
-  push:
-    branches:
-      - main
-      - claude/p2p-encrypted-chat-app-E7mPX
   workflow_dispatch:
 
 permissions:
