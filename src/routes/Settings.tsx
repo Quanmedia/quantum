@@ -8,6 +8,8 @@ export function Settings() {
   const globalRelays = useAppStore((s) => s.globalRelays);
   const setGlobalRelays = useAppStore((s) => s.setGlobalRelays);
   const init = useAppStore((s) => s.init);
+  const relayStatus = useAppStore((s) => s.relayStatus);
+  const wake = useAppStore((s) => s.wake);
 
   const [relaysText, setRelaysText] = useState(globalRelays.join("\n"));
   const [busy, setBusy] = useState(false);
@@ -62,6 +64,30 @@ export function Settings() {
           </Button>
           <Button onClick={reset}>przywróć domyślne</Button>
         </div>
+      </section>
+
+      <section className="panel p-4 flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <h2 className="text-terminal-accent uppercase tracking-wider">stan połączeń</h2>
+          <Button onClick={wake}>połącz ponownie</Button>
+        </div>
+        <div className="text-xs text-terminal-dim">
+          ● = relay potwierdził subskrypcję (odbierasz na żywo). wiadomości dochodzą, jeśli
+          ty i rozmówca macie przynajmniej jeden wspólny działający relay.
+        </div>
+        <ul className="text-xs font-mono space-y-1">
+          {relayStatus.length === 0 && <li className="text-terminal-dim">brak relayów</li>}
+          {relayStatus.map((r) => (
+            <li key={r.url} className="flex flex-col">
+              <span className={r.subscribed ? "text-terminal-accent" : r.connected ? "text-terminal-fg" : "text-terminal-dim"}>
+                {r.subscribed ? "●" : r.state === "connecting" ? "◌" : "○"} {r.url}
+              </span>
+              {r.lastError && (
+                <span className="text-terminal-err text-[10px] pl-4 break-all">{r.lastError}</span>
+              )}
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section className="panel p-4 flex flex-col gap-3 border-terminal-err">

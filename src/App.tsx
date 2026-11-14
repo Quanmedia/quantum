@@ -13,6 +13,7 @@ export default function App() {
   const init = useAppStore((s) => s.init);
   const importShard = useAppStore((s) => s.importShard);
   const initialized = useAppStore((s) => s.initialized);
+  const initError = useAppStore((s) => s.initError);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -35,7 +36,17 @@ export default function App() {
         const pending = await takePendingShardFromLocation();
         if (cancelled || !pending) return;
         pending.clear();
-        const groupId = await importShard(pending.payload);
+        const { payload } = pending;
+        // Link ze skrawkiem może przyjść od kogokolwiek — nie importujemy
+        // go po cichu. Użytkownik widzi, do jakiej grupy i jako kto dołącza.
+        const ok = confirm(
+          `zaimportować skrawek?\n\n` +
+            `slot: @${payload.mySlug}\n` +
+            `uczestnicy: ${payload.manifest.participants.map((p) => "@" + p.slug).join(", ")}\n` +
+            `relaye: ${payload.manifest.relays.join(", ")}`,
+        );
+        if (!ok || cancelled) return;
+        const groupId = await importShard(payload);
         if (cancelled) return;
         navigate(`/chat/${groupId}`, { replace: true });
       } catch (err: any) {
@@ -98,6 +109,12 @@ export default function App() {
           </Link>
         </nav>
       </header>
+
+      {initError && (
+        <div className="panel m-2 p-3 text-xs text-terminal-err border-terminal-err no-print">
+          błąd uruchamiania: {initError}
+        </div>
+      )}
 
       <main
         className={`flex-1 flex flex-col min-h-0 ${

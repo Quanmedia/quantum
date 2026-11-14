@@ -54,7 +54,24 @@ export async function trendingGifs(limit = 25): Promise<GifItem[]> {
 
 // --- GIF message format helpers ---
 
-const GIF_PATTERN = /^\[gif\](https?:\/\/.+)\[\/gif\]$/;
+const GIF_PATTERN = /^\[gif\](https:\/\/[^\s"'<>]+)\[\/gif\]$/;
+
+/**
+ * GIF-y są ładowane automatycznie u wszystkich odbiorców, więc dowolny URL
+ * działałby jak "piksel śledzący" (IP, user-agent, godzina otwarcia czatu
+ * trafiałyby do serwera wybranego przez nadawcę). Akceptujemy tylko CDN
+ * GIPHY — ten sam, z którego korzysta wyszukiwarka GIF-ów w aplikacji.
+ */
+const GIF_HOST = /^media[0-9]*\.giphy\.com$/;
+
+export function isAllowedGifUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && GIF_HOST.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
 
 export function formatGifMessage(url: string): string {
   return `[gif]${url}[/gif]`;
@@ -62,5 +79,6 @@ export function formatGifMessage(url: string): string {
 
 export function parseGifMessage(text: string): string | null {
   const match = text.match(GIF_PATTERN);
-  return match ? match[1] : null;
+  if (!match || !isAllowedGifUrl(match[1])) return null;
+  return match[1];
 }

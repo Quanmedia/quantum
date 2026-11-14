@@ -52,11 +52,21 @@
 import { b64UrlToBytes, bytesToB64Url, bytesToUtf8, utf8ToBytes } from "./encoding";
 import type { ShardPayload } from "@/state/store";
 import type { GroupManifest, ParticipantPublic } from "./manifest";
+import { validateShard } from "./validate";
+import { appRootPath } from "@/appBase";
 
 const FRAGMENT_KEY_COMPRESSED = "z";
+const PUBLIC_APP_URL = "https://quanmedia.github.io/quantum/";
 const FRAGMENT_KEY_LEGACY_PLAIN = "s";
 
-async function readAll(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<Uint8Array> {
+// Skrawek dla 8 osób to ~1.5 KB JSON-a. Limit chroni przed "bombą
+// dekompresyjną" w spreparowanym linku.
+const MAX_INFLATED_BYTES = 64 * 1024;
+
+async function readAll(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  maxBytes = Infinity,
+): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let total = 0;
   // eslint-disable-next-line no-constant-condition
@@ -66,6 +76,10 @@ async function readAll(reader: ReadableStreamDefaultReader<Uint8Array>): Promise
     if (value) {
       chunks.push(value);
       total += value.length;
+      if (total > maxBytes) {
+        void reader.cancel();
+        throw new Error("shard payload too large");
+      }
     }
   }
   const out = new Uint8Array(total);
@@ -93,9 +107,9 @@ async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
 async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
   const ds = new DecompressionStream("deflate-raw");
   const writer = ds.writable.getWriter();
-  void writer.write(bytes as unknown as BufferSource);
-  void writer.close();
-  return readAll(ds.readable.getReader());
+  writer.write(bytes as unknown as BufferSource).catch(() => undefined);
+  writer.close().catch(() => undefined);
+  return readAll(ds.readable.getReader(), MAX_INFLATED_BYTES);
 }
 
 type CompactParticipant = {
@@ -175,9 +189,12 @@ export async function buildShardUrl(
   // Próba: window.location.origin + Vite BASE_URL. Fallback do parametru.
   let prefix = baseUrl;
   if (!prefix) {
-    if (typeof window !== "undefined") {
-      const base = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL || "/";
-      prefix = window.location.origin + base;
+    if (typeof window !== "undefined" && /^https?:$/.test(window.location.protocol)) {
+      prefix = window.location.origin + appRootPath();
+    } else if (typeof window !== "undefined") {
+      // file:// (single-file HTML) nie ma sensownego originu — QR ze skrawka
+      // ma otwierać wersję hostowaną (kamera telefonu → przeglądarka).
+      prefix = PUBLIC_APP_URL;
     } else {
       prefix = "https://example.invalid/";
     }
@@ -198,6 +215,13 @@ export async function buildShardUrl(
  * sam fragment "z=..." / "s=...". Zwraca null jeśli nie pasuje.
  */
 export async function parseShardFromText(text: string): Promise<ShardPayload | null> {
+  const payload = await parseShardUnvalidated(text);
+  // Rzuca z czytelnym powodem, jeżeli skrawek jest uszkodzony/spreparowany.
+  if (payload) validateShard(payload);
+  return payload;
+}
+
+async function parseShardUnvalidated(text: string): Promise<ShardPayload | null> {
   const trimmed = text.trim();
   if (!trimmed) return null;
 
@@ -293,9 +317,12 @@ export async function takePendingShardFromLocation(): Promise<{
   if (typeof window === "undefined") return null;
   const hash = window.location.hash;
   if (!hash) return null;
-  const stripped = hash.startsWith("#") ? hash.slice(1) : hash;
+  // HashRouter może znormalizować "#z=..." do "#/z=..."
+  const stripped = hash.replace(/^#/, "").replace(/^\//, "");
+  if (!/^(z|s)=/.test(stripped)) return null;
   const payload = await decodeFragment(stripped);
   if (!payload) return null;
+  validateShard(payload);
   return {
     payload,
     clear: () => {

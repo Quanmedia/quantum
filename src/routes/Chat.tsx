@@ -10,6 +10,60 @@ import { FileMessage } from "@/ui/components/FileMessage";
 import { VoiceMessage } from "@/ui/components/VoiceMessage";
 import { VoiceRecorder } from "@/ui/components/VoiceRecorder";
 import { VoiceCall, type CallState } from "@/ui/components/VoiceCall";
+import { ErrorBoundary } from "@/ui/components/ErrorBoundary";
+import type { StoredMessage } from "@/storage/db";
+
+/** Znaczek stanu doręczenia przy wiadomości wychodzącej. */
+function DeliveryMark({ m, total, onRetry }: { m: StoredMessage; total: number; onRetry: () => void }) {
+  const acked = m.ackedBy?.length ?? 0;
+  if (m.progress && m.status !== "delivered" && m.progress.done < m.progress.total) {
+    return (
+      <span className="text-terminal-dim" title="wysyłanie w kawałkach">
+        {m.progress.done}/{m.progress.total}
+      </span>
+    );
+  }
+  switch (m.status) {
+    case "sending":
+      return <span className="text-terminal-dim" title="wysyłanie...">…</span>;
+    case "failed":
+      return (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="text-terminal-err underline"
+          title={`żaden relay nie przyjął wiadomości — ponawiam automatycznie. ${m.error ?? ""}`}
+        >
+          ⚠ nie wysłano · ponów
+        </button>
+      );
+    case "delivered":
+      return <span className="text-terminal-accent" title="doręczono do wszystkich">✓✓</span>;
+    case "sent":
+      return (
+        <span
+          className="text-terminal-dim"
+          title={
+            acked > 0
+              ? `doręczono do: ${m.ackedBy!.join(", ")}`
+              : "przyjęte przez relay, czeka aż odbiorca będzie online"
+          }
+        >
+          ✓{total > 1 && acked > 0 ? ` ${acked}/${total}` : ""}
+        </span>
+      );
+    default:
+      return null;
+  }
+}
+
+function lastSeenLabel(ts: number | undefined): string | null {
+  if (!ts) return null;
+  const s = Math.round((Date.now() - ts) / 1000);
+  if (s < 90) return "online";
+  if (s < 3600) return `${Math.round(s / 60)} min temu`;
+  return `${Math.round(s / 3600)} h temu`;
+}
 
 export function Chat() {
   const { groupId = "" } = useParams();
@@ -22,8 +76,11 @@ export function Chat() {
   const endCall = useAppStore((s) => s.endCall);
   const toggleMute = useAppStore((s) => s.toggleMute);
   const setNick = useAppStore((s) => s.setNick);
+  const retryMessage = useAppStore((s) => s.retryMessage);
   const runtime = useAppStore((s) => s.chats[groupId]);
   const rtcSessions = useAppStore((s) => s.rtcSessions);
+  const relayStatus = useAppStore((s) => s.relayStatus);
+  const [openError, setOpenError] = useState<string | null>(null);
 
   const [text, setText] = useState("");
   const [showParticipants, setShowParticipants] = useState(false);
@@ -33,8 +90,13 @@ export function Chat() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    openChat(groupId).catch(() => undefined);
+    setOpenError(null);
+    openChat(groupId).catch((err: unknown) => {
+      setOpenError(err instanceof Error ? err.message : String(err));
+    });
   }, [groupId, openChat]);
+
+  const liveRelays = relayStatus.filter((r) => r.subscribed).length;
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -72,14 +134,16 @@ export function Chat() {
     const file = files[0];
 
     if (file.size > FILE_DANGER_SIZE) {
-      if (!confirm(
-        `Plik "${file.name}" (${formatFileSize(file.size)}) jest bardzo duzy.\n` +
-        `Relay moze go odrzucic. Wyslac mimo to?`
-      )) return;
+      alert(
+        `Plik "${file.name}" (${formatFileSize(file.size)}) jest za duży.\n` +
+        `Limit to ${formatFileSize(FILE_DANGER_SIZE)} — publiczne relaye nie przeniosą więcej.`,
+      );
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
     } else if (file.size > FILE_WARN_SIZE) {
       if (!confirm(
         `Plik "${file.name}" (${formatFileSize(file.size)}) jest spory.\n` +
-        `Wysylanie moze trwac dluzej. Kontynuowac?`
+        `Zostanie wysłany w kawałkach, to może chwilę potrwać. Kontynuować?`
       )) return;
     }
 
@@ -110,7 +174,12 @@ export function Chat() {
   if (!runtime) {
     return (
       <div className="p-6 text-center text-terminal-dim">
-        ladowanie czatu... <Link to="/" className="underline">wroc</Link>
+        {openError ? (
+          <span className="text-terminal-err">nie można otworzyć czatu: {openError}</span>
+        ) : (
+          "ladowanie czatu..."
+        )}{" "}
+        <Link to="/" className="underline">wroc</Link>
       </div>
     );
   }
@@ -127,10 +196,13 @@ export function Chat() {
     if (!trimmed) return;
     setText("");
     try {
+      // Błędy sieci nie lecą tu jako wyjątek — wiadomość zostaje w kolejce
+      // ze statusem i jest ponawiana. Wyjątek = błąd lokalny (np. szyfrowania).
       await sendMessage(groupId, trimmed);
     } catch (err: unknown) {
+      setText(trimmed);
       const msg = err instanceof Error ? err.message : String(err);
-      alert("send failed: " + msg);
+      alert("nie udało się wysłać: " + msg);
     }
   }
 
@@ -206,6 +278,16 @@ export function Chat() {
           <div className="text-[10px] text-terminal-dim font-mono truncate">
             {chat.groupId.slice(0, 32)}...
           </div>
+          <div
+            className={`text-[10px] ${liveRelays > 0 ? "text-terminal-dim" : "text-terminal-err"}`}
+            title={relayStatus
+              .map((r) => `${r.subscribed ? "●" : "○"} ${r.url}${r.lastError ? " — " + r.lastError : ""}`)
+              .join("\n")}
+          >
+            {liveRelays > 0
+              ? `● połączono · ${liveRelays}/${relayStatus.length} relayów`
+              : "○ brak połączenia — wiadomości czekają w kolejce"}
+          </div>
         </div>
         <div className="flex gap-2">
           {chat.manifest.participants.length === 2 && !activeCall && (
@@ -240,6 +322,11 @@ export function Chat() {
                   }
                 >
                   @{p.slug}
+                  {p.slug !== chat.mySlug && lastSeenLabel(runtime.lastSeen[p.slug]) && (
+                    <span className="block text-[9px] text-terminal-dim">
+                      {lastSeenLabel(runtime.lastSeen[p.slug])}
+                    </span>
+                  )}
                 </span>
                 <input
                   className="input flex-1"
@@ -277,7 +364,12 @@ export function Chat() {
         )}
         {sortedMessages.map((m) => {
           const mine = m.fromSlug === chat.mySlug;
-          const content = renderMessageContent(m, mine);
+          let content: React.ReactNode;
+          try {
+            content = renderMessageContent(m, mine);
+          } catch {
+            content = <span className="text-terminal-err text-xs">[nie można wyświetlić]</span>;
+          }
           if (content === null) return null; // hidden message (e.g. signal)
           return (
             <div key={m.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
@@ -294,8 +386,18 @@ export function Chat() {
                     hour: "2-digit",
                     minute: "2-digit",
                   })}
+                  {mine && (
+                    <>
+                      {" "}
+                      <DeliveryMark
+                        m={m}
+                        total={chat.manifest.participants.length - 1}
+                        onRetry={() => retryMessage(groupId, m.id)}
+                      />
+                    </>
+                  )}
                 </div>
-                {content}
+                <ErrorBoundary>{content}</ErrorBoundary>
               </div>
             </div>
           );

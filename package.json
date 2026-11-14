@@ -13,6 +13,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "npm run build && node e2e/delivery.e2e.mjs",
+    "test:e2e:pages": "npm run build:pages && cross-env E2E_PAGES=1 node e2e/delivery.e2e.mjs",
+    "relay:test": "node scripts/test-relay.mjs 7777",
     "lint": "eslint . --ext .ts,.tsx",
     "typecheck": "tsc --noEmit"
   },
@@ -45,6 +48,7 @@
     "cross-env": "^7.0.3",
     "eslint": "^8.57.1",
     "eslint-plugin-react-hooks": "^5.0.0",
+    "fake-indexeddb": "^6.2.8",
     "jsdom": "^25.0.1",
     "postcss": "^8.4.47",
     "tailwindcss": "^3.4.14",
@@ -52,6 +56,7 @@
     "vite": "^5.4.10",
     "vite-plugin-pwa": "^0.20.5",
     "vite-plugin-singlefile": "^2.0.3",
-    "vitest": "^2.1.4"
+    "vitest": "^2.1.4",
+    "ws": "^8.23.0"
   }
 }

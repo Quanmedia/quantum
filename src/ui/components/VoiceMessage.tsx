@@ -11,7 +11,9 @@ export function VoiceMessage({ voice, mine }: Props) {
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
 
-  const dataUrl = `data:${voice.mime};base64,${voice.data}`;
+  // tylko audio/* — nie pozwalamy nadawcy podsunąć innego typu do <audio>
+  const mime = /^audio\/[a-z0-9.+-]+(;[^"<>]*)?$/i.test(voice.mime) ? voice.mime : "audio/webm";
+  const dataUrl = `data:${mime};base64,${voice.data}`;
 
   function toggle() {
     const el = audioRef.current;
@@ -19,7 +21,7 @@ export function VoiceMessage({ voice, mine }: Props) {
     if (playing) {
       el.pause();
     } else {
-      el.play();
+      el.play().catch(() => setPlaying(false));
     }
   }
 
@@ -35,6 +37,7 @@ export function VoiceMessage({ voice, mine }: Props) {
   }
 
   function formatDur(s: number): string {
+    if (!Number.isFinite(s) || s < 0) return "?:??";
     const m = Math.floor(s / 60);
     const sec = Math.floor(s % 60);
     return `${m}:${sec.toString().padStart(2, "0")}`;

@@ -14,6 +14,7 @@ import {
 import { kdf } from "./kdf";
 import { generateIdentity, type Identity } from "./keys";
 import { findParticipant, type GroupManifest } from "./manifest";
+import { strictBase32 } from "./validate";
 
 export type EncryptedPacket = {
   v: 1;
@@ -107,7 +108,7 @@ export function decryptMessage(args: {
 }): DecryptedMessage {
   const { manifest, groupId, mySlug, myId, packet } = args;
 
-  if (packet.v !== 1) throw new Error("unsupported packet version");
+  validatePacketShape(packet, manifest);
   if (packet.gid !== groupId) throw new Error("group id mismatch");
 
   const sender = findParticipant(manifest, packet.fromSlug);
@@ -160,8 +161,50 @@ export function decryptMessage(args: {
   };
 }
 
+const HEX32 = /^[0-9a-f]{32}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+const MAX_CT_CHARS = 4 * 1024 * 1024;
+
+/**
+ * Ścisła walidacja kształtu pakietu PRZED jakąkolwiek kryptografią.
+ * Pakiet przychodzi od dowolnego nadawcy przez publiczne relaye, więc
+ * nie ufamy typom z JSON-a: string zamiast liczby w `ts`, niekanoniczny
+ * base32, brakujące koperty itp. są odrzucane od razu.
+ *
+ * Wymagamy też, żeby lista odbiorców była DOKŁADNIE listą uczestników
+ * manifestu — inaczej członek grupy mógłby wysłać wiadomość tylko do
+ * części osób (pozostali po cichu by jej nie widzieli).
+ */
+export function validatePacketShape(packet: unknown, manifest: GroupManifest): asserts packet is EncryptedPacket {
+  if (!packet || typeof packet !== "object") throw new Error("packet: not an object");
+  const p = packet as Record<string, unknown>;
+  if (p.v !== 1) throw new Error("unsupported packet version");
+  if (typeof p.gid !== "string" || !HEX64.test(p.gid)) throw new Error("packet: bad gid");
+  if (!Number.isSafeInteger(p.ts) || (p.ts as number) <= 0) throw new Error("packet: bad ts");
+  if (typeof p.nonce !== "string" || !HEX32.test(p.nonce)) throw new Error("packet: bad nonce");
+  if (typeof p.fromSlug !== "string") throw new Error("packet: bad fromSlug");
+  if (typeof p.ct !== "string" || p.ct.length > MAX_CT_CHARS) throw new Error("packet: bad ct");
+  strictBase32(p.ephX, 32);
+  strictBase32(p.bodyNonce, 24);
+  strictBase32(p.sig, 64);
+  strictBase32(p.ct);
+  if (!Array.isArray(p.recipients)) throw new Error("packet: bad recipients");
+  const rs = p.recipients as unknown[];
+  if (rs.length !== manifest.participants.length) throw new Error("packet: recipients != participants");
+  for (let i = 0; i < rs.length; i++) {
+    const r = rs[i] as Record<string, unknown> | null;
+    if (!r || typeof r !== "object" || r.slug !== manifest.participants[i].slug) {
+      throw new Error("packet: recipients != participants");
+    }
+    strictBase32(r.ek, 48); // 32B klucz + 16B tag
+  }
+}
+
 /** Sprawdza, czy timestamp pakietu nie jest oczywiście podstawiony. */
-export function isFresh(ts: number, maxAgeMs = 7 * 24 * 60 * 60 * 1000, maxFutureMs = 5 * 60 * 1000): boolean {
+// maxFutureMs: tolerancja na rozjechane zegary urządzeń. 5 min okazało się
+// za mało — telefon/laptop z zegarem spieszącym się o >5 min był "niemy"
+// (wszystkie jego wiadomości odrzucane po cichu u odbiorców).
+export function isFresh(ts: number, maxAgeMs = 7 * 24 * 60 * 60 * 1000, maxFutureMs = 60 * 60 * 1000): boolean {
   const now = Date.now();
   if (ts < now - maxAgeMs) return false;
   if (ts > now + maxFutureMs) return false;

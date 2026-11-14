@@ -10,3 +10,4 @@ dev-dist/
 coverage/
 .vitest/
 *.tsbuildinfo
+e2e-out/

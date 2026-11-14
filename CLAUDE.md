@@ -37,3 +37,15 @@ to any other branch expecting it to go live.
 The runtime self-replicator at `src/distribute/selfReplicate.ts` does the
 equivalent of `build:single` live in the browser against whatever build the
 user is currently running.
+
+Router: builds with a relative base (`./` — default, relative, single) use
+`HashRouter` (routes live in `#/...`); only absolute-base builds
+(`build:pages`) use `BrowserRouter`. A relative base with BrowserRouter
+renders a blank page (`basename="."`) and breaks deep-link reloads.
+
+## Tests
+
+- `npm test` — unit + integration (local Nostr relay in
+  `scripts/test-relay.mjs`, fake-indexeddb, 2–3 app instances)
+- `npm run test:e2e` / `npm run test:e2e:pages` — two real Chromium
+  contexts against a production build + local relay

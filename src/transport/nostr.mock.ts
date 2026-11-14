@@ -11,7 +11,7 @@ class MockBus {
     const set = this.listeners.get(topicHex);
     if (!set) return;
     for (const fn of set) {
-      fn({ topicHex, packetJson, receivedAt: Date.now() });
+      fn({ topicHex, packetJson, receivedAt: Date.now(), relay: "mock://" });
     }
   }
 
@@ -47,7 +47,13 @@ export class MockNostrTransport {
   }
 
   getStatus(): RelayStatus[] {
-    return this.relays.map((url) => ({ url, connected: true }));
+    return this.relays.map((url) => ({
+      url,
+      connected: true,
+      state: "open" as const,
+      subscribed: true,
+      attempts: 0,
+    }));
   }
 
   async publish(topicHex: string, packetJson: string): Promise<void> {

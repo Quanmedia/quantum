@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useAppStore } from "@/state/store";
 import { Button } from "@/ui/components/Button";
-import { parseGifMessage } from "@/gif/api";
+import { previewText } from "@/media/parse";
 
 export function Home() {
   const chatsMap = useAppStore((s) => s.chats);
@@ -40,7 +40,11 @@ export function Home() {
           </div>
         )}
         {sorted.map(({ chat, messages }) => {
-          const last = messages[messages.length - 1];
+          // ostatnia wiadomość wg czasu (pomijamy te, które nic nie pokazują)
+          const last = [...messages]
+            .sort((a, b) => a.ts - b.ts)
+            .reverse()
+            .find((m) => previewText(m.text) !== "");
           return (
             <Link
               to={`/chat/${chat.groupId}`}
@@ -61,7 +65,7 @@ export function Home() {
                   {last && (
                     <div className="text-xs text-terminal-fg/80 truncate mt-1">
                       <span className="text-terminal-dim">@{last.fromSlug}:</span>{" "}
-                      {parseGifMessage(last.text) ? "[GIF]" : last.text}
+                      {previewText(last.text).slice(0, 200)}
                     </div>
                   )}
                 </div>

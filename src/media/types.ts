@@ -29,19 +29,38 @@ export type SignalPayload = {
   _q: "signal";
   sid: string;       // session id (correlates offer/answer/ice/hangup)
   from: string;      // caller slug
-  to: string;        // callee slug (only they should act on it)
-  type: "call" | "answer-sdp" | "ice" | "hangup";
+  to: string;        // callee slug (only they should act on it); "*" = wszyscy
+  type: "call" | "answer-sdp" | "ice" | "hangup" | ControlType;
   payload: unknown;  // SDP, ICE candidate, etc.
 };
+
+/**
+ * Wiadomości sterujące niezawodnym dostarczaniem (w kopercie "signal",
+ * patrz isSignalMessage):
+ *   ack   {ids: string[]}             — potwierdzenie odbioru wiadomości
+ *   hello {reply: boolean}            — "jestem online, doślijcie zaległe"
+ *   chunk {id, i, n, ts, d}           — kawałek dużej wiadomości (plik/głos)
+ */
+export type ControlType = "ack" | "hello" | "chunk";
+
+export type ControlPayload = SignalPayload & { type: ControlType };
 
 export type StructuredMessage = FilePayload | VoicePayload | SignalPayload;
 
 // ---- constants ----
 
-/** Below this: no warning. */
-export const FILE_WARN_SIZE = 300 * 1024; // 300 KB
+/**
+ * Publiczne relaye odrzucają eventy większe niż ~64 KB (strfry domyślnie),
+ * a szyfrowanie + base32 + base64 puchnie treść ~2.8x. Duże wiadomości są
+ * więc dzielone na kawałki (patrz store: CHUNK_CHARS) — każdy kawałek to
+ * osobny event. Limity poniżej trzymają liczbę eventów w rozsądnych
+ * granicach (rate-limity relayów).
+ */
 
-/** Above this: strong warning (relay will likely reject). */
+/** Below this: no warning. */
+export const FILE_WARN_SIZE = 256 * 1024; // 256 KB
+
+/** Above this: refuse (≈90 kawałków po 16 KB). */
 export const FILE_DANGER_SIZE = 1024 * 1024; // 1 MB
 
 // ---- helpers ----

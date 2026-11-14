@@ -193,6 +193,45 @@ Algorytm szyfrowania:
    - `ek = XChaCha20Poly1305(wrapKey, headerNonce).encrypt(K)`
 5. `sig = Ed25519.sign(blake2b(canonicalJSON(packet bez sig), 32), senderEdPriv)`
 
+Odbiorca odrzuca pakiet, jeśli którekolwiek pole ma zły typ/długość, base32
+nie jest w postaci kanonicznej albo lista `recipients` nie jest **dokładnie**
+listą uczestników manifestu (nikt nie może wysłać wiadomości „tylko do części
+grupy”). Deduplikacja po `nonce` następuje dopiero **po** weryfikacji podpisu.
+
+### Niezawodne dostarczanie (ack / hello / chunk)
+
+Eventy kind 20000 są ephemeral — relay ich nie przechowuje. Żeby wiadomość
+nie ginęła, gdy odbiorca jest akurat offline albo zerwało mu połączenie:
+
+- **Skrzynka nadawcza.** Każda wysłana wiadomość trafia (jako gotowy,
+  zaszyfrowany pakiet) do lokalnej skrzynki w IndexedDB nadawcy, z listą
+  uczestników, którzy jeszcze nie potwierdzili odbioru.
+- **ack.** Odbiorca po odebraniu wiadomości odsyła (zbiorczo, ~0.4 s)
+  zaszyfrowane potwierdzenie z listą `nonce`. Duplikat też jest potwierdzany.
+- **hello.** Gdy klient (ponownie) połączy się z relayem albo wróci z tła,
+  wysyła `hello`. Każdy, kto ma w skrzynce coś niepotwierdzonego dla tej
+  osoby, dosyła ten sam pakiet (ten sam `nonce` → odbiorca deduplikuje) i
+  odpowiada własnym `hello`, żeby druga strona też dosłała swoje zaległości.
+- **chunk.** Wiadomości > 16 000 znaków (pliki, głosówki) są dzielone na
+  kawałki — publiczne relaye (strfry) odrzucają eventy > 64 KB, a szyfrowanie
+  i kodowanie powiększają treść ~2,2×.
+- Wiadomość jest więc dostarczana, gdy **obie strony będą kiedykolwiek online
+  w tym samym czasie** (do 7 dni), a nie tylko w chwili wysłania. Nadal
+  żaden serwer niczego nie przechowuje — kopia czeka wyłącznie u nadawcy.
+
+Statusy w UI: `…` wysyłanie · `✓` przyjęte przez relay · `✓✓` potwierdzone
+przez wszystkich (w grupie `✓ 1/2` = potwierdziła część) · `⚠ nie wysłano`
+żaden relay nie przyjął — ponawiane automatycznie.
+
+Wiadomości sterujące mają postać `{"_q":"signal","to":"*","type":"ack"|"hello"|"chunk",...}`
+— starsze wersje aplikacji ignorują sygnały z `to` innym niż własny slug,
+więc nie pokazują ich jako śmieci.
+
+Transport trzyma jedno połączenie na relay z automatycznym reconnectem
+(backoff), po każdym połączeniu odnawia subskrypcję wszystkich czatów,
+wykrywa „wiszące” połączenia (ping + kontrola EOSE) i reaguje na powrót
+aplikacji z tła (`visibilitychange`, `online`, `focus`).
+
 ## Model zagrożeń
 
 | Co chronimy | Jak |
@@ -201,7 +240,7 @@ Algorytm szyfrowania:
 | Integralność | AEAD + Ed25519 podpis nadawcy nad blake2b kanonicznego JSON-a pakietu |
 | Autoryzacja | Slug nadawcy weryfikowany przez immutable manifest grupy |
 | Anonimowość nadawcy względem relayu | Świeży Nostr keypair per wiadomość |
-| Anty-replay | Lokalna baza nonce + walidacja świeżości `ts` |
+| Anty-replay | Dedup `nonce` (w pamięci, zasiany historią) + walidacja świeżości `ts` (7 dni wstecz, 1 h w przód) |
 
 | Czego **nie** chronimy | Powód |
 |---|---|
@@ -209,19 +248,21 @@ Algorytm szyfrowania:
 | Faktu komunikacji | Sam fakt subskrypcji topicu jest widoczny dla relayu |
 | Korelacji topicu między relayami | Globalny pasywny adwersarz może łączyć ten sam `topicHex` na wielu relayach |
 | Forward secrecy | Klucze są długoterminowe. Mitygacja: skrawek jest fizyczny, można go zniszczyć |
-| Kompromitacji urządzenia | Malware na twoim laptopie ma dostęp do twojego seedu i historii — opcjonalnie ustaw lokalne hasło |
+| Kompromitacji urządzenia | Malware na twoim laptopie ma dostęp do twojego seedu i historii (IndexedDB nie jest szyfrowane hasłem) |
 | Zniszczenia/zgubienia skrawka | To jest cecha, nie błąd: tracisz dostęp i nie ma żadnego "reset password" |
 
 ## Świadome ograniczenia MVP
 
 - **brak forward secrecy** — kompromitacja seeda = odszyfrowanie całej historii
 - **brak multi-device sync** — drugi import skrawka = tylko nowe wiadomości
-- **brak offline storage** — kind 20000 jest ephemeral, obie strony muszą być
-  online jednocześnie. To jest celowe ("no servers store your data")
-- **tylko tekst** — żadnych załączników, edycji, reakcji
+- **brak przechowywania na serwerach** — kind 20000 jest ephemeral; niedoręczona
+  wiadomość czeka w skrzynce nadawcy i dochodzi, gdy obie strony będą online
+  w tym samym czasie (patrz „Niezawodne dostarczanie”). Jeśli nadawca skasuje
+  aplikację zanim to nastąpi, wiadomość przepada
+- **tekst, GIF-y, pliki/głosówki do 1 MB** — brak edycji i reakcji
 - **brak push notifications** — wymagałyby FCM/APNs (Google/Apple)
 - **brak fingerprintów out-of-band** — można dodać w przyszłej wersji
-- **max 6 osób w grupie** — limit wielkości QR (powyżej kod staje się za gęsty do skanowania)
+- **max 8 osób w grupie** — limit wielkości QR (powyżej kod staje się za gęsty do skanowania)
 - **kod amatorski, nie audytowany**
 
 ## Testy
@@ -231,12 +272,31 @@ npm test
 ```
 
 Pokrycie:
+- `transport/nostr.test.ts` — transport na prawdziwym WebSocket i lokalnym
+  relayu (`scripts/test-relay.mjs`): reconnect po zerwaniu, restart relaya,
+  półotwarte połączenie, odrzucenia, CLOSED, deduplikacja, sfałszowane id
+- `state/store.delivery.test.ts` — 2–3 pełne instancje aplikacji: ack/✓✓,
+  odbiorca offline, padnięty relay, restart nadawcy, pliki w kawałkach,
+  zatruwanie nonce, podszywanie się w sygnalizacji, import skrawków
+- `crypto/validate.test.ts`, `media/parse.test.ts` — walidacja danych z zewnątrz
 - `crypto/encoding.test.ts` — kanoniczna serializacja, base32/hex roundtrip
 - `crypto/keys.test.ts` — deterministyczne wyprowadzenie z seeda
 - `crypto/manifest.test.ts` — niezależność `groupId` od kolejności wejścia
 - `crypto/envelope.test.ts` — pełna ścieżka encrypt → publish → decrypt; ataki
   na sig, ct, group_id, próby odszyfrowania spoza grupy
 - `transport/nostr.mock.test.ts` — end-to-end przez in-process bus
+
+### E2E w przeglądarkach
+
+```bash
+npm run test:e2e         # build "./" (Docker/portable/IPFS) + 2 przeglądarki
+npm run test:e2e:pages   # build "/quantum/" (GitHub Pages)
+```
+
+Dwa niezależne konteksty Chromium (osobne IndexedDB) + lokalny relay:
+import z linku, ✓✓, odbiorca zamknął aplikację, utrata sieci, restart
+relaya, plik 120 KB przez relay z limitem 64 KB, przeładowanie na głębokim
+linku, dwie karty, seria 20 wiadomości.
 
 ### Test manualny end-to-end
 

@@ -190,6 +190,53 @@ describe("envelope encrypt/decrypt", () => {
     const now = Date.now();
     expect(isFresh(now)).toBe(true);
     expect(isFresh(now - 8 * 24 * 60 * 60 * 1000)).toBe(false);
-    expect(isFresh(now + 10 * 60 * 1000)).toBe(false);
+    // 10 min do przodu = typowy rozjechany zegar → akceptujemy
+    expect(isFresh(now + 10 * 60 * 1000)).toBe(true);
+    expect(isFresh(now + 2 * 60 * 60 * 1000)).toBe(false);
+  });
+
+  describe("ścisła walidacja pakietu", () => {
+    function fresh() {
+      const { manifest, gid, idA, idB } = setup3();
+      const packet = encryptMessage({
+        manifest,
+        groupId: gid,
+        senderSlug: "alice",
+        senderId: idA,
+        plaintext: "hej",
+      });
+      const dec = (p: unknown) =>
+        decryptMessage({ manifest, groupId: gid, mySlug: "bob", myId: idB, packet: p as any });
+      return { packet, dec };
+    }
+
+    it("poprawny pakiet przechodzi", () => {
+      const { packet, dec } = fresh();
+      expect(dec(packet).plaintext).toBe("hej");
+    });
+
+    it("odrzuca ts jako string", () => {
+      const { packet, dec } = fresh();
+      expect(() => dec({ ...packet, ts: String(packet.ts) })).toThrow(/bad ts/);
+    });
+
+    it("odrzuca niekanoniczny base32 podpisu (wielkie litery / padding)", () => {
+      const { packet, dec } = fresh();
+      expect(() => dec({ ...packet, sig: packet.sig.toUpperCase() })).toThrow();
+      expect(() => dec({ ...packet, sig: packet.sig + "===" })).toThrow();
+    });
+
+    it("odrzuca pakiet zaadresowany tylko do części grupy", () => {
+      const { packet, dec } = fresh();
+      const partial = { ...packet, recipients: packet.recipients.filter((r) => r.slug !== "carol") };
+      expect(() => dec(partial)).toThrow(/recipients/);
+    });
+
+    it("odrzuca śmieci zamiast obiektu", () => {
+      const { dec } = fresh();
+      for (const junk of [null, 1, "x", [], { v: 1 }, { v: 2 }]) {
+        expect(() => dec(junk)).toThrow();
+      }
+    });
   });
 });

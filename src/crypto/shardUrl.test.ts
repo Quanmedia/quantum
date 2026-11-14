@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { identityFromSeed } from "./keys";
+import { identityFromSeed, exportSeed } from "./keys";
 import { buildManifest } from "./manifest";
 import { buildShardUrl, parseShardFromText } from "./shardUrl";
 import { bytesToB64Url, utf8ToBytes } from "./encoding";
@@ -15,11 +15,13 @@ function makeShard(participantCount: number, mineIndex = 0): ShardPayload {
   });
   // mySlug must match a participant slug; manifest sorts participants alphabetically
   const mySlug = manifest.participants[mineIndex].slug;
+  // seed MUSI odpowiadać kluczom z manifestu (walidacja przy imporcie)
+  const myIdx = slugs.indexOf(mySlug);
   return {
     v: 1,
     kind: "quantum-shard",
     mySlug,
-    mySeed: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", // 52-char base32
+    mySeed: exportSeed(ids[myIdx]),
     manifest,
   };
 }
@@ -95,5 +97,11 @@ describe("shardUrl", () => {
     const parsed = await parseShardFromText(frag);
     expect(parsed).not.toBeNull();
     expect(parsed?.mySlug).toBe(shard.mySlug);
+  });
+
+  it("odrzuca skrawek ze spreparowanym seedem (z czytelnym błędem)", async () => {
+    const shard = { ...makeShard(2), mySeed: "aa" };
+    const url = await buildShardUrl(shard, "https://example.invalid/q/");
+    await expect(parseShardFromText(url)).rejects.toThrow(/32 bytes|base32/);
   });
 });
