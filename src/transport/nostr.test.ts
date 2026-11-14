@@ -4,6 +4,7 @@
 // (scripts/test-relay.mjs) — z symulacją awarii sieci.
 import { describe, it, expect, afterEach } from "vitest";
 import { finalizeEvent, generateSecretKey } from "nostr-tools/pure";
+import { WebSocket as WS } from "ws";
 import { NostrTransport, normalizeRelayUrl, type TransportOptions } from "./nostr";
 // @ts-expect-error - .mjs bez deklaracji typów
 import { TestRelay } from "../../scripts/test-relay.mjs";
@@ -20,6 +21,9 @@ async function waitFor(cond: () => boolean, timeoutMs = 3000, stepMs = 20): Prom
 }
 
 const FAST: TransportOptions = {
+  // Jawnie `ws`: globalny WebSocket jest w Node dopiero od v22, a CI
+  // (release.yml) uruchamia testy na Node 20.
+  WebSocketImpl: WS as unknown as typeof WebSocket,
   backoffMs: [50, 100, 200],
   publishTimeoutMs: 1500,
   pingIntervalMs: 200,

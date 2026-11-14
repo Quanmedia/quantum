@@ -91,6 +91,18 @@ type PendingPublish = {
 
 type Waiter = { resolve: () => void; reject: (reason: string) => void };
 
+/**
+ * Odpina handlery porzucanego socketu. `onerror` dostaje no-op zamiast null:
+ * niektóre implementacje (np. `ws` w Node) przy close() w stanie CONNECTING
+ * emitują "error" — bez słuchacza byłby to nieobsłużony wyjątek.
+ */
+function detachSocket(ws: WebSocket): void {
+  ws.onopen = null;
+  ws.onmessage = null;
+  ws.onclose = null;
+  ws.onerror = () => undefined;
+}
+
 let subCounter = 0;
 function nextSubId(prefix: string): string {
   subCounter = (subCounter + 1) % 1_000_000;
@@ -209,7 +221,7 @@ class RelayConnection {
     this.ws = null;
     this.failAllPending("relay removed");
     if (ws) {
-      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+      detachSocket(ws);
       try {
         ws.close();
       } catch {
@@ -434,7 +446,7 @@ class RelayConnection {
   private forceReconnect(): void {
     const ws = this.ws;
     if (ws) {
-      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+      detachSocket(ws);
       try {
         ws.close();
       } catch {

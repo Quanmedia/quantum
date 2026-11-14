@@ -13,6 +13,7 @@ import { encryptMessage } from "@/crypto/envelope";
 import { identityFromSeed } from "@/crypto/keys";
 import { base32ToBytes, bytesToB64 } from "@/crypto/encoding";
 import { finalizeEvent, generateSecretKey } from "nostr-tools/pure";
+import { WebSocket as WS } from "ws";
 // @ts-expect-error - .mjs bez deklaracji typów
 import { TestRelay } from "../../scripts/test-relay.mjs";
 
@@ -27,6 +28,9 @@ async function waitFor(cond: () => boolean, timeoutMs = 5000, label = ""): Promi
 }
 
 const FAST_TRANSPORT: TransportOptions = {
+  // Jawnie `ws`: globalny WebSocket jest w Node dopiero od v22, a CI
+  // (release.yml) uruchamia testy na Node 20.
+  WebSocketImpl: WS as unknown as typeof WebSocket,
   backoffMs: [50, 100, 200],
   publishTimeoutMs: 800,
   pingIntervalMs: 300,
