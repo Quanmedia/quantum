@@ -200,7 +200,13 @@ jobs:
       - name: Install kubo
         run: |
           set -euo pipefail
-          curl -fsSL -o kubo.tar.gz "https://dist.ipfs.tech/kubo/v${KUBO_VERSION}/kubo_v${KUBO_VERSION}_linux-amd64.tar.gz"
+          # dist.ipfs.tech bywa nieosiągalne z runnerów GitHuba (timeout
+          # ~136 s, 2026-11-14) — najpierw lustro na GitHub Releases.
+          F="kubo_v${KUBO_VERSION}_linux-amd64.tar.gz"
+          curl -fsSL --retry 3 --connect-timeout 20 -o kubo.tar.gz \
+              "https://github.com/ipfs/kubo/releases/download/v${KUBO_VERSION}/${F}" \
+            || curl -fsSL --retry 3 --connect-timeout 20 -o kubo.tar.gz \
+              "https://dist.ipfs.tech/kubo/v${KUBO_VERSION}/${F}"
           tar xzf kubo.tar.gz
           sudo install kubo/ipfs /usr/local/bin/ipfs
           ipfs init --profile=server >/dev/null
