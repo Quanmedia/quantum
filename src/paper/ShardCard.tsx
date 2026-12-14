@@ -12,7 +12,7 @@ type Props = {
 
 /**
  * Pojedyncze pole na kartce A4. Zawiera wszystko, czego potrzebuje uczestnik:
- *  - duży QR z URL-em do apki + zaszyfrowanym shardem w #fragment
+ *  - duży QR z URL-em do apki + skompresowanym sekretem w #fragment
  *  - tekstowy backup seeda (na wypadek uszkodzonego QR)
  *  - listę pozostałych slugów
  */
@@ -50,7 +50,7 @@ export function ShardCard({ shard, index, total }: Props) {
   const shortGid = groupId.slice(0, 16) + "…";
 
   return (
-    <div className="border border-dashed border-black p-2 break-inside-avoid flex flex-col gap-1 text-black bg-white">
+    <div data-paper-shard className="border border-dashed border-black p-2 break-inside-avoid flex flex-col gap-1 text-black bg-white">
       {/* Połączony header: meta po bokach, @slug w środku jako wizualny środek
           ciężkości. Wcześniejszy oddzielny `<div>@slug</div>` z border-t/b
           zżerał ~22px wysokości karty bez powodu — slug i tak był prawie

@@ -20,6 +20,7 @@ type Props = {
 
 export function VoiceCall({ call, mySlug, onAnswer, onHangup, onToggleMute }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
+  const [needsPlay, setNeedsPlay] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const startRef = useRef(0);
 
@@ -27,7 +28,7 @@ export function VoiceCall({ call, mySlug, onAnswer, onHangup, onToggleMute }: Pr
   useEffect(() => {
     if (audioRef.current && call.remoteStream) {
       audioRef.current.srcObject = call.remoteStream;
-      audioRef.current.play().catch(() => undefined);
+      audioRef.current.play().catch(() => setNeedsPlay(true));
     }
   }, [call.remoteStream]);
 
@@ -56,7 +57,8 @@ export function VoiceCall({ call, mySlug, onAnswer, onHangup, onToggleMute }: Pr
   return (
     <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center">
       <div className="text-center space-y-4 p-6 max-w-sm">
-        <audio ref={audioRef} autoPlay playsInline />
+        <audio ref={audioRef} autoPlay playsInline onPlaying={() => setNeedsPlay(false)} />
+        {needsPlay && <Button onClick={() => audioRef.current?.play().catch(() => setNeedsPlay(true))}>Włącz odsłuch</Button>}
 
         <div className="text-terminal-accent text-lg font-bold">
           {isIncoming
@@ -105,7 +107,7 @@ export function VoiceCall({ call, mySlug, onAnswer, onHangup, onToggleMute }: Pr
         </div>
 
         <div className="text-[10px] text-terminal-dim pt-2">
-          WebRTC P2P (STUN) \u00b7 szyfrowane end-to-end
+          WebRTC · szyfrowanie między urządzeniami
         </div>
       </div>
     </div>

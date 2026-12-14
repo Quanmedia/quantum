@@ -56,7 +56,6 @@ import { validateShard } from "./validate";
 import { appRootPath } from "@/appBase";
 
 const FRAGMENT_KEY_COMPRESSED = "z";
-const PUBLIC_APP_URL = "https://quanmedia.github.io/quantum/";
 const FRAGMENT_KEY_LEGACY_PLAIN = "s";
 
 // Skrawek dla 8 osób to ~1.5 KB JSON-a. Limit chroni przed "bombą
@@ -186,21 +185,15 @@ export async function buildShardUrl(
   payload: ShardPayload,
   baseUrl?: string,
 ): Promise<string> {
-  // Próba: window.location.origin + Vite BASE_URL. Fallback do parametru.
-  let prefix = baseUrl;
-  if (!prefix) {
-    if (typeof window !== "undefined" && /^https?:$/.test(window.location.protocol)) {
-      prefix = window.location.origin + appRootPath();
-    } else if (typeof window !== "undefined") {
-      // file:// (single-file HTML) nie ma sensownego originu — QR ze skrawka
-      // ma otwierać wersję hostowaną (kamera telefonu → przeglądarka).
-      prefix = PUBLIC_APP_URL;
-    } else {
-      prefix = "https://example.invalid/";
-    }
+  // Local copies encode the shard itself, so scanning inside Quantum works
+  // even when a former hosting domain is unavailable or has changed owners.
+  let prefix = baseUrl ?? "";
+  if (baseUrl === undefined && typeof window !== "undefined" &&
+      /^https?:$/.test(location.protocol) &&
+      !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
+    prefix = location.origin + appRootPath();
   }
-  // Zapewniamy końcowy slash
-  if (!prefix.endsWith("/")) prefix += "/";
+  if (prefix && !prefix.endsWith("/")) prefix += "/";
 
   const compact = toCompact(payload);
   const json = JSON.stringify(compact);

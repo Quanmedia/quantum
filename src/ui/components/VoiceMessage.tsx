@@ -9,6 +9,7 @@ type Props = {
 export function VoiceMessage({ voice, mine }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
+  const [error, setError] = useState(false);
   const [progress, setProgress] = useState(0);
 
   // tylko audio/* — nie pozwalamy nadawcy podsunąć innego typu do <audio>
@@ -21,7 +22,8 @@ export function VoiceMessage({ voice, mine }: Props) {
     if (playing) {
       el.pause();
     } else {
-      el.play().catch(() => setPlaying(false));
+      setError(false);
+      el.play().catch(() => setError(true));
     }
   }
 
@@ -52,9 +54,11 @@ export function VoiceMessage({ voice, mine }: Props) {
         onPause={() => setPlaying(false)}
         onTimeUpdate={onTimeUpdate}
         onEnded={onEnded}
+        onError={() => setError(true)}
         preload="metadata"
       />
       <button
+        aria-label={playing ? "Wstrzymaj głosówkę" : "Odtwórz głosówkę"}
         onClick={toggle}
         className={`w-8 h-8 flex items-center justify-center border text-xs font-bold shrink-0 ${
           mine
@@ -64,6 +68,7 @@ export function VoiceMessage({ voice, mine }: Props) {
       >
         {playing ? "||" : ">"}
       </button>
+      {error && <span role="alert">Nie udało się odtworzyć nagrania w tej przeglądarce.</span>}
       <div className="flex-1 min-w-[80px]">
         <div
           className={`h-1 ${mine ? "bg-terminal-accent/20" : "bg-terminal-border"} relative`}

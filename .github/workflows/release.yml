@@ -4,10 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
-  packages: write
+  contents: read
 
 concurrency:
   group: release
@@ -92,6 +89,10 @@ jobs:
           if-no-files-found: error
 
   deploy-pages:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -161,6 +162,9 @@ jobs:
           if-no-files-found: error
 
   docker:
+    permissions:
+      contents: read
+      packages: write
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -228,6 +232,8 @@ jobs:
           if-no-files-found: error
 
   release:
+    permissions:
+      contents: write
     needs: [build, portable, docker, ipfs]
     runs-on: ubuntu-latest
     steps:
@@ -279,7 +285,7 @@ jobs:
           body: |
             Rolling build from commit `${{ github.sha }}`.
 
-            This release is continuously updated on every push to `main` — the tag and assets are replaced in-place.
+            The release assets are replaced when the release workflow is run manually. The build commit is listed above.
 
             ## Artifacts
 

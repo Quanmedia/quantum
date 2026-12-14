@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAppStore, type GenerationResult } from "@/state/store";
 import { Button } from "@/ui/components/Button";
 import { PaperSheet } from "@/paper/PaperSheet";
-import { exportElementsToPdf } from "@/paper/pdfExport";
+import { exportElementsToPdf, waitForPaperCodes } from "@/paper/pdfExport";
 import { validateSlug } from "@/crypto/manifest";
 import { CORE_RELAYS } from "@/transport/relays";
 import { randomSlugs } from "@/data/slugPool";
@@ -80,7 +80,7 @@ export function NewChat() {
     setStep(3);
   }
 
-  async function downloadPdf() {
+  async function outputPaper(format: "pdf" | "print") {
     if (!sheetRef.current) return;
     setBusy(true);
     try {
@@ -88,7 +88,14 @@ export function NewChat() {
       const pages = Array.from(
         sheetRef.current.querySelectorAll<HTMLElement>(".paper-page"),
       );
+      if (format === "print") {
+        await waitForPaperCodes(sheetRef.current);
+        window.print();
+        return;
+      }
       await exportElementsToPdf(pages, `quantum-${gen!.groupId.slice(0, 8)}.pdf`);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Nie udało się przygotować kartek.");
     } finally {
       setBusy(false);
     }
@@ -225,8 +232,8 @@ export function NewChat() {
           </div>
 
           <div className="flex gap-2 no-print">
-            <Button onClick={() => window.print()}>⎙ drukuj</Button>
-            <Button onClick={downloadPdf} disabled={busy}>
+            <Button disabled={busy} onClick={() => outputPaper("print")}>⎙ drukuj</Button>
+            <Button onClick={() => outputPaper("pdf")} disabled={busy}>
               {busy ? "..." : "↓ eksport PDF"}
             </Button>
             <div className="flex-1" />

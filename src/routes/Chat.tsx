@@ -11,12 +11,26 @@ import { VoiceMessage } from "@/ui/components/VoiceMessage";
 import { VoiceRecorder } from "@/ui/components/VoiceRecorder";
 import { VoiceCall, type CallState } from "@/ui/components/VoiceCall";
 import { ErrorBoundary } from "@/ui/components/ErrorBoundary";
+import { LanPairing } from "@/ui/components/LanPairing";
+import { computeTopicId } from "@/crypto/manifest";
 import type { StoredMessage } from "@/storage/db";
+
+function RemoteGif({ url, lanOnly }: { url: string; lanOnly: boolean }) {
+  const [visible, setVisible] = useState(false);
+  if (lanOnly) return <span>GIF z GIPHY · niedostępny w trybie LAN</span>;
+  if (!visible) return <button type="button" className="underline" onClick={() => setVisible(true)}>
+    Pobierz GIF z GIPHY
+  </button>;
+  return <img src={url} alt="GIF" referrerPolicy="no-referrer" className="max-w-full mt-1 rounded" style={{ maxHeight: 200 }} />;
+}
 
 /** Znaczek stanu doręczenia przy wiadomości wychodzącej. */
 function DeliveryMark({ m, total, onRetry }: { m: StoredMessage; total: number; onRetry: () => void }) {
   const acked = m.ackedBy?.length ?? 0;
-  if (m.progress && m.status !== "delivered" && m.progress.done < m.progress.total) {
+  if (m.error === "expired" && m.status === "failed") {
+    return <span className="text-terminal-err">minął czas na doręczenie</span>;
+  }
+  if (m.progress && m.status === "sending" && m.progress.done < m.progress.total) {
     return (
       <span className="text-terminal-dim" title="wysyłanie w kawałkach">
         {m.progress.done}/{m.progress.total}
@@ -38,7 +52,7 @@ function DeliveryMark({ m, total, onRetry }: { m: StoredMessage; total: number; 
         </button>
       );
     case "delivered":
-      return <span className="text-terminal-accent" title="doręczono do wszystkich">✓✓</span>;
+      return <span className="text-terminal-accent" title="co najmniej jedno urządzenie każdego odbiorcy potwierdziło odbiór">✓✓</span>;
     case "sent":
       return (
         <span
@@ -46,7 +60,7 @@ function DeliveryMark({ m, total, onRetry }: { m: StoredMessage; total: number; 
           title={
             acked > 0
               ? `doręczono do: ${m.ackedBy!.join(", ")}`
-              : "przyjęte przez relay, czeka aż odbiorca będzie online"
+              : "wysłano przez dostępne łącze, oczekiwanie na potwierdzenie uczestnika"
           }
         >
           ✓{total > 1 && acked > 0 ? ` ${acked}/${total}` : ""}
@@ -67,6 +81,7 @@ function lastSeenLabel(ts: number | undefined): string | null {
 
 export function Chat() {
   const { groupId = "" } = useParams();
+  const loadOlder = useAppStore(s => s.loadOlder);
   const openChat = useAppStore((s) => s.openChat);
   const sendMessage = useAppStore((s) => s.sendMessage);
   const sendFile = useAppStore((s) => s.sendFile);
@@ -79,11 +94,13 @@ export function Chat() {
   const retryMessage = useAppStore((s) => s.retryMessage);
   const runtime = useAppStore((s) => s.chats[groupId]);
   const rtcSessions = useAppStore((s) => s.rtcSessions);
+  const lanOnly = useAppStore(s => s.transport?.lanOnly ?? true);
   const relayStatus = useAppStore((s) => s.relayStatus);
   const [openError, setOpenError] = useState<string | null>(null);
 
   const [text, setText] = useState("");
   const [showParticipants, setShowParticipants] = useState(false);
+  const [showLan, setShowLan] = useState(false);
   const [showGifPicker, setShowGifPicker] = useState(false);
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -96,18 +113,18 @@ export function Chat() {
     });
   }, [groupId, openChat]);
 
-  const liveRelays = relayStatus.filter((r) => r.subscribed).length;
-
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [runtime?.messages.length]);
+  const routes = relayStatus.filter((r) => !r.lanTopic || r.lanTopic === computeTopicId(groupId));
+  const liveRelays = routes.filter((r) => r.subscribed).length;
 
   const sortedMessages = useMemo(() => {
     if (!runtime) return [];
     return [...runtime.messages].sort((a, b) => a.ts - b.ts);
   }, [runtime]);
+
+  const lastMessageId = sortedMessages[sortedMessages.length - 1]?.id;
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+  }, [groupId, lastMessageId]);
 
   // Active call for this group
   const activeCall = useMemo((): (RtcSession & { _callState: CallState }) | null => {
@@ -230,15 +247,7 @@ export function Chat() {
     // GIF
     const gifUrl = parseGifMessage(m.text);
     if (gifUrl) {
-      return (
-        <img
-          src={gifUrl}
-          alt="GIF"
-          className="max-w-full mt-1 rounded"
-          style={{ maxHeight: 200 }}
-          loading="lazy"
-        />
-      );
+      return <RemoteGif key={gifUrl} url={gifUrl} lanOnly={lanOnly} />;
     }
     // Structured (file / voice)
     const structured = parseStructured(m.text);
@@ -249,8 +258,6 @@ export function Chat() {
       if (isVoice(structured)) {
         return <VoiceMessage voice={structured} mine={mine} />;
       }
-      // Unknown structured type — show nothing (e.g. signal that slipped through)
-      return null;
     }
     // Plain text
     return (
@@ -280,16 +287,17 @@ export function Chat() {
           </div>
           <div
             className={`text-[10px] ${liveRelays > 0 ? "text-terminal-dim" : "text-terminal-err"}`}
-            title={relayStatus
+            title={routes
               .map((r) => `${r.subscribed ? "●" : "○"} ${r.url}${r.lastError ? " — " + r.lastError : ""}`)
               .join("\n")}
           >
             {liveRelays > 0
-              ? `● połączono · ${liveRelays}/${relayStatus.length} relayów`
+              ? `● połączono · ${liveRelays}/${routes.length} łączy`
               : "○ brak połączenia — wiadomości czekają w kolejce"}
           </div>
         </div>
         <div className="flex gap-2">
+          <Button onClick={() => setShowLan(v => !v)}>LAN</Button>
           {chat.manifest.participants.length === 2 && !activeCall && (
             <Button
               onClick={() => {
@@ -308,6 +316,7 @@ export function Chat() {
       </div>
 
       {/* Participants panel */}
+      {showLan && <LanPairing key={groupId} chat={runtime} />}
       {showParticipants && (
         <div className="panel m-2 p-3 text-xs no-print">
           <div className="uppercase tracking-wider text-terminal-dim mb-2">uczestnicy</div>
@@ -357,6 +366,9 @@ export function Chat() {
 
       {/* Messages */}
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-1">
+        {runtime?.olderBefore && <Button onClick={() => loadOlder(groupId).catch(() => alert("Nie udało się odczytać starszych wiadomości."))}>
+          Wczytaj starsze wiadomości
+        </Button>}
         {sortedMessages.length === 0 && (
           <div className="text-center text-terminal-dim text-sm py-8">
             brak wiadomosci. ta konwersacja jest w pelni szyfrowana end-to-end.
@@ -410,7 +422,7 @@ export function Chat() {
         className="border-t border-terminal-border p-2 flex gap-2 no-print shrink-0 relative"
         style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
       >
-        {showGifPicker && (
+        {showGifPicker && !lanOnly && (
           <GifPicker
             onSelect={onSendGif}
             onClose={() => setShowGifPicker(false)}
@@ -439,6 +451,8 @@ export function Chat() {
         {/* GIF button */}
         <button
           type="button"
+          disabled={lanOnly}
+          title={lanOnly ? "Wyszukiwanie GIF wymaga internetu" : "Wyszukaj w GIPHY"}
           onClick={() => setShowGifPicker((v) => !v)}
           className={`px-2 py-1 border text-xs font-bold self-end shrink-0 ${
             showGifPicker
@@ -450,7 +464,7 @@ export function Chat() {
         </button>
 
         {/* Voice recorder */}
-        <VoiceRecorder onRecorded={onVoiceRecorded} disabled={sending} />
+        <VoiceRecorder key={groupId} onRecorded={onVoiceRecorded} disabled={sending} />
 
         <textarea
           className="input flex-1 min-h-10 max-h-32 resize-none"

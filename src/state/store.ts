@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { subscribeDeviceHistory } from "./deviceHistory";
 import { identityFromSeed, exportSeed, type Identity } from "@/crypto/keys";
 import { generateIdentity } from "@/crypto/keys";
 import {
@@ -46,6 +47,7 @@ export type ChatRuntime = {
   chat: StoredChat;
   identity: Identity;
   messages: StoredMessage[];
+  olderBefore?: string;
   // Per-karta dedup obejrzanych nonce. Scoped na tab (in-memory), a nie
   // na IndexedDB - inaczej kiedy ta sama tożsamość jest otwarta w kilku
   // kartach, jedna karta wygrywa atomowy insert w IDB i sąsiednie karty
@@ -66,6 +68,7 @@ export type RtcSession = {
   remoteStream: MediaStream | null;
   muted: boolean;
   offer?: RTCSessionDescriptionInit;
+  pendingIce?: RTCIceCandidateInit[];
 };
 
 export type StoreTiming = {
@@ -143,6 +146,7 @@ export type AppState = {
   setGlobalRelays: (relays: string[]) => Promise<void>;
 
   loadAllChats: () => Promise<void>;
+  loadOlder: (groupId: string) => Promise<void>;
   openChat: (groupId: string) => Promise<void>;
   closeChat: (groupId: string) => void;
 
@@ -169,13 +173,27 @@ export type AppState = {
   toggleMute: (sessionId: string) => void;
 };
 
-type ChunkAssembly = {
-  n: number;
-  ts: number;
-  fromSlug: string;
-  parts: Map<number, string>;
-  loaded: boolean;
-};
+// Budget the UTF-8 bytes of the JSON string carried inside each envelope.
+// In particular, emoji, control characters and quotes are not one wire byte.
+function splitForRelay(text: string): string[] {
+  const enc = new TextEncoder();
+  if (!isSignalMessage(text) && enc.encode(text).length <= CHUNK_CHARS) return [text];
+  const parts: string[] = [];
+  let part = "", used = 0;
+  for (const cp of text) {
+    const bytes = cp.charCodeAt(0) < 128 && cp >= " " && cp !== '"' && cp !== "\\"
+      ? 1 : enc.encode(JSON.stringify(cp)).length - 2;
+    if (used + bytes > CHUNK_CHARS) {
+      parts.push(part);
+      part = "";
+      used = 0;
+    }
+    part += cp;
+    used += bytes;
+  }
+  parts.push(part);
+  return parts;
+}
 
 export function createAppStore(overrides: StoreOverrides = {}) {
   const deps: StoreDeps = {
@@ -194,7 +212,8 @@ export function createAppStore(overrides: StoreOverrides = {}) {
   const ackQueues = new Map<string, Set<string>>();
   const ackTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const lastHelloAt = new Map<string, number>();
-  const assemblies = new Map<string, ChunkAssembly>();
+  const history = new Map<string, ReturnType<typeof subscribeDeviceHistory>>();
+  const queued = new Set<string>();
   const pacedQueue: (() => Promise<void>)[] = [];
   let pacedRunning = false;
   let pumpTimer: ReturnType<typeof setInterval> | null = null;
@@ -237,6 +256,7 @@ export function createAppStore(overrides: StoreOverrides = {}) {
         chat: c,
         identity: identityFromSeed(base32ToBytes(c.mySeedB32)),
         messages,
+        olderBefore: messages.length === 500 ? db.messageKey(messages[0]) : undefined,
         // Zasiej seenNonces id'kami już zapisanych wiadomości - ewentualne
         // powtórne dostarczenie z relaya (replay) jest wtedy odrzucane tanio.
         seenNonces: new Set(messages.map((m) => m.id)),
@@ -363,6 +383,7 @@ export function createAppStore(overrides: StoreOverrides = {}) {
       } finally {
         inflight.delete(e.key);
       }
+      if (!outbox.has(e.key)) return; // ACK or expiry won the race with publish()
       persistEntry(e);
       recomputeMessage(e.groupId, e.messageId);
     }
@@ -375,10 +396,9 @@ export function createAppStore(overrides: StoreOverrides = {}) {
         );
         return e.lastAttemptAt + delay;
       }
-      // Przyjęte przez relay, ale brak potwierdzenia: kilka ponowień
-      // (odbiorca mógł akurat zgubić połączenie), dalej już tylko na "hello".
+      // Slow retries also cover a lost hello after a network transition.
       const idx = e.attempts - 1;
-      if (idx >= timing.resendDelaysMs.length) return null;
+      if (idx >= timing.resendDelaysMs.length) return e.lastAttemptAt + 5 * 60_000;
       return e.lastAttemptAt + timing.resendDelaysMs[idx];
     }
 
@@ -391,7 +411,7 @@ export function createAppStore(overrides: StoreOverrides = {}) {
           dropEntry(e.key);
           const r = runtimeOf(e.groupId);
           const msg = r?.messages.find((m) => m.id === e.messageId);
-          if (msg && msg.status !== "delivered" && !e.published) {
+          if (msg && msg.status !== "delivered") {
             const failed = { ...msg, status: "failed" as const, error: "expired" };
             upsertMessage(e.groupId, failed);
             db.appendMessage(failed).catch(() => undefined);
@@ -404,7 +424,7 @@ export function createAppStore(overrides: StoreOverrides = {}) {
         // Bez żadnego żywego relaya nie ma sensu próbować — spróbujemy
         // natychmiast po reconnect (onSubscribed).
         if (!t || t.connectedCount() === 0) continue;
-        enqueuePaced(() => sendEntry(e));
+        scheduleEntry(e);
       }
     }
 
@@ -412,16 +432,39 @@ export function createAppStore(overrides: StoreOverrides = {}) {
       for (const e of outbox.values()) {
         if (e.groupId !== groupId) continue;
         if (slug !== null && !e.pending.includes(slug)) continue;
-        enqueuePaced(() => sendEntry(e));
+        scheduleEntry(e);
       }
     }
 
-    async function addToOutbox(
+    function scheduleEntry(e: OutboxEntry): void {
+      if (queued.has(e.key) || inflight.has(e.key)) return;
+      queued.add(e.key);
+      enqueuePaced(async () => {
+        queued.delete(e.key);
+        await sendEntry(e);
+      });
+    }
+
+    async function stageOutgoing(message: StoredMessage, entries: OutboxEntry[]) {
+      // The durable batch includes every part before the first send. A crash
+      // between the two IndexedDB transactions cannot strand unsendable chunks.
+      await db.stageOutgoing(message, entries);
+      for (const e of entries) outbox.set(e.key, e);
+      upsertMessage(message.groupId, message);
+      try {
+        await db.insertHistoryMessage(message);
+        await db.clearStage(message);
+      } catch {
+        // History and packets are already durable in the staging transaction.
+        // The next launch restores any missing row before loading the chats.
+      }
+    }
+    function createEntry(
       r: ChatRuntime,
       packet: { nonce: string },
       packetJson: string,
       messageId: string,
-    ): Promise<OutboxEntry> {
+    ): OutboxEntry {
       const groupId = r.chat.groupId;
       const e: OutboxEntry = {
         key: `${groupId}:${packet.nonce}`,
@@ -435,8 +478,6 @@ export function createAppStore(overrides: StoreOverrides = {}) {
         attempts: 0,
         published: false,
       };
-      outbox.set(e.key, e);
-      await db.putOutbox(e).catch(() => undefined);
       return e;
     }
 
@@ -521,7 +562,10 @@ export function createAppStore(overrides: StoreOverrides = {}) {
     }
 
     function helloAll(): void {
-      for (const gid of Object.keys(get().chats)) sendHello(gid, false);
+      for (const gid of Object.keys(get().chats)) {
+        sendHello(gid, false);
+        history.get(gid)?.announce();
+      }
     }
 
     function handleHello(groupId: string, fromSlug: string, payload: unknown): void {
@@ -537,6 +581,7 @@ export function createAppStore(overrides: StoreOverrides = {}) {
       groupId: string,
       fromSlug: string,
       payload: unknown,
+      nonce: string,
     ): Promise<void> {
       const p = payload as Record<string, unknown> | null;
       if (!p || typeof p !== "object") return;
@@ -547,47 +592,30 @@ export function createAppStore(overrides: StoreOverrides = {}) {
       const nn = n as number;
       if (nn < 1 || nn > MAX_CHUNKS || ni < 0 || ni >= nn) return;
       if (typeof d !== "string" || d.length > CHUNK_CHARS) return;
-      const r = runtimeOf(groupId);
-      if (!r) return;
-      // Kawałki są przypisane do nadawcy — inny członek nie może "dokleić"
-      // swoich kawałków do cudzego pliku.
-      const msgId = `${fromSlug}-${id}`;
-      if (r.messages.some((m) => m.id === msgId)) return; // już złożone
-
-      const key = `${groupId}:${msgId}`;
-      let a = assemblies.get(key);
-      if (!a) {
-        a = { n: nn, ts: ts as number, fromSlug, parts: new Map(), loaded: false };
-        assemblies.set(key, a);
-      }
-      if (a.n !== nn) return;
-      a.parts.set(ni, d);
-      await db
-        .putChunk({ groupId, cid: msgId, i: ni, n: nn, d, fromSlug, ts: ts as number })
-        .catch(() => undefined);
-      if (!a.loaded) {
-        // po przeładowaniu strony część kawałków może już leżeć w IDB
-        a.loaded = true;
-        const stored = await db.listChunks(groupId, msgId).catch(() => []);
-        for (const c of stored) if (c.n === a.n) a.parts.set(c.i, c.d);
-      }
-      if (a.parts.size < a.n) return;
-      assemblies.delete(key);
-      let text = "";
-      for (let k = 0; k < a.n; k++) text += a.parts.get(k) ?? "";
       const cur = runtimeOf(groupId);
-      if (!cur || cur.messages.some((m) => m.id === msgId)) return;
+      if (!cur) return;
+      const msgId = `${fromSlug}-${id}`;
+      const receipt = fromSlug !== cur.chat.mySlug;
+      if (cur.messages.some(m => m.id === msgId)) {
+        if (receipt) queueAck(groupId, nonce);
+        return;
+      }
+      await db.putChunk({ groupId, cid: msgId, i: ni, n: nn, d, fromSlug, ts: ts as number, nonce });
+      const parts = (await db.listChunks(groupId, msgId)).sort((a, b) => a.i - b.i);
+      if (parts.length !== nn || parts.some((p, index) => p.i !== index || p.n !== nn || p.ts !== ts)) return;
+      const text = parts.map(p => p.d).join("");
       const stored: StoredMessage = {
         id: msgId,
         groupId,
         fromSlug,
         text,
-        ts: a.ts,
+        ts: ts as number,
         direction: fromSlug === cur.chat.mySlug ? "out" : "in",
         status: fromSlug === cur.chat.mySlug ? "sent" : undefined,
       };
-      cur.seenNonces.add(msgId);
-      await db.appendMessage(stored).catch(() => undefined);
+      await db.appendMessage(stored);
+      rememberNonce(cur, msgId);
+      for (const p of parts) if (p.nonce && receipt) queueAck(groupId, p.nonce);
       upsertMessage(groupId, stored);
       db.deleteChunks(groupId, msgId).catch(() => undefined);
     }
@@ -637,9 +665,7 @@ export function createAppStore(overrides: StoreOverrides = {}) {
               if (!fromMe) queueAck(groupId, dec.nonce);
               return;
             }
-            rememberNonce(r, dec.nonce);
-            if (!fromMe) queueAck(groupId, dec.nonce);
-            await handleChunk(groupId, dec.fromSlug, sig.payload);
+            await handleChunk(groupId, dec.fromSlug, sig.payload, dec.nonce);
             return;
           }
           if (seen || fromMe) return;
@@ -659,7 +685,6 @@ export function createAppStore(overrides: StoreOverrides = {}) {
         if (!fromMe) queueAck(groupId, dec.nonce);
         return;
       }
-      rememberNonce(r, dec.nonce);
       const stored: StoredMessage = {
         id: dec.nonce,
         groupId,
@@ -669,8 +694,9 @@ export function createAppStore(overrides: StoreOverrides = {}) {
         direction: fromMe ? "out" : "in",
         status: fromMe ? "sent" : undefined,
       };
+      await db.appendMessage(stored);
+      rememberNonce(r, dec.nonce);
       if (!fromMe) queueAck(groupId, dec.nonce);
-      await db.appendMessage(stored).catch(() => undefined);
       set((s) => {
         const cur = s.chats[groupId];
         if (!cur) return s;
@@ -685,8 +711,18 @@ export function createAppStore(overrides: StoreOverrides = {}) {
       if (topicUnsubs.has(groupId)) return;
       const t = get().transport;
       if (!t) return;
+      const r = runtimeOf(groupId);
+      if (!r) return;
+      history.set(groupId, subscribeDeviceHistory(r.chat, r.identity.seed, t, db, message => {
+        if (!runtimeOf(groupId)) return;
+        rememberNonce(r, message.id);
+        upsertMessage(groupId, message);
+      }));
+      let receiving = Promise.resolve();
       const unsub = t.subscribe(computeTopicId(groupId), (env) => {
-        void handleIncoming(groupId, env.packetJson);
+        receiving = receiving.then(() => {
+          if (!shutDown && runtimeOf(groupId)) return handleIncoming(groupId, env.packetJson);
+        }).catch(() => undefined); // storage errors leave the packet unacknowledged
       });
       topicUnsubs.set(groupId, unsub);
     }
@@ -702,7 +738,7 @@ export function createAppStore(overrides: StoreOverrides = {}) {
       if (!mySlug || sig.to !== mySlug) return;
       const session = get().rtcSessions[sig.sid];
       // answer/ice/hangup może wysłać WYŁĄCZNIE druga strona tej rozmowy
-      if (sig.type !== "call" && (!session || session.peerSlug !== fromSlug)) return;
+      if (sig.type !== "call" && (!session || session.groupId !== groupId || session.peerSlug !== fromSlug || session.state === "ended")) return;
 
       switch (sig.type) {
         case "call": {
@@ -726,7 +762,7 @@ export function createAppStore(overrides: StoreOverrides = {}) {
           break;
         }
         case "answer-sdp": {
-          if (!session?.pc) return;
+          if (!session?.pc || session.direction !== "out") return;
           session.pc.acceptAnswer(sig.payload as RTCSessionDescriptionInit).catch(() => undefined);
           set((st) => ({
             rtcSessions: {
@@ -737,8 +773,13 @@ export function createAppStore(overrides: StoreOverrides = {}) {
           break;
         }
         case "ice": {
-          if (!session?.pc) return;
-          session.pc.addIceCandidate(sig.payload as RTCIceCandidateInit);
+          const candidate = sig.payload as RTCIceCandidateInit;
+          if (session?.pc) void session.pc.addIceCandidate(candidate);
+          else if (session && (session.pendingIce?.length ?? 0) < 64) {
+            set(st => ({ rtcSessions: { ...st.rtcSessions, [sig.sid]: {
+              ...session, pendingIce: [...(session.pendingIce ?? []), candidate],
+            } } }));
+          }
           break;
         }
         case "hangup": {
@@ -772,15 +813,18 @@ export function createAppStore(overrides: StoreOverrides = {}) {
           set((s) => ({
             rtcSessions: {
               ...s.rtcSessions,
-              [sid]: { ...s.rtcSessions[sid], remoteStream: stream, state: "connected" as const },
+              [sid]: { ...s.rtcSessions[sid], remoteStream: stream },
             },
           }));
         },
         onStateChange: (state) => {
-          if (state === "disconnected" || state === "failed") get().endCall(sid);
+          if (state === "connected" && get().rtcSessions[sid]) {
+            set(s => ({ rtcSessions: { ...s.rtcSessions, [sid]: { ...s.rtcSessions[sid], state: "connected" } } }));
+          }
+          if (state === "failed") get().endCall(sid);
         },
-      });
-      return { pc, sendSig };
+      }, get().transport?.lanOnly);
+      return pc;
     }
 
     // ================= lifecycle =================
@@ -831,8 +875,12 @@ export function createAppStore(overrides: StoreOverrides = {}) {
               const settings = await db.getSettings().catch(() => undefined);
               const relays = settings?.globalRelays?.length ? settings.globalRelays : DEFAULT_RELAYS;
               set({ globalRelays: relays });
+              for (const m of await db.stagedMessages()) {
+                if (await db.loadChat(m.groupId)) await db.insertHistoryMessage(m);
+                await db.clearStage(m);
+              }
               await get().loadAllChats();
-              for (const e of await db.listOutbox().catch(() => [])) {
+              for (const e of await db.listOutbox()) {
                 if (get().chats[e.groupId]) outbox.set(e.key, e);
                 else db.deleteOutbox(e.key).catch(() => undefined);
               }
@@ -854,10 +902,24 @@ export function createAppStore(overrides: StoreOverrides = {}) {
 
       initTransport() {
         const old = get().transport;
+        for (const h of history.values()) h.close();
+        history.clear();
         if (old) old.close();
         topicUnsubs.clear();
         const t = deps.createTransport(relayUnion());
-        t.onStatusChange((s) => set({ relayStatus: s }));
+        let lastLanOnly = t.lanOnly;
+        t.onStatusChange((s) => {
+          set({ relayStatus: s });
+          if (lastLanOnly !== t.lanOnly) {
+            lastLanOnly = t.lanOnly;
+            if (t.lanOnly) {
+              // An existing call can still be using an internet TURN allocation.
+              for (const call of Object.values(get().rtcSessions)) {
+                if (call.state !== "ended") get().endCall(call.id);
+              }
+            }
+          }
+        });
         t.onSubscribed(() => {
           // Relay potwierdził subskrypcję (pierwszy raz albo po reconnect):
           // od teraz słyszymy grupę, więc to dobry moment na "hello" i na
@@ -867,7 +929,7 @@ export function createAppStore(overrides: StoreOverrides = {}) {
             helloDebounce = null;
             helloAll();
             for (const e of outbox.values()) {
-              if (!e.published) enqueuePaced(() => sendEntry(e));
+              if (!e.published) scheduleEntry(e);
             }
           }, 300);
         });
@@ -906,6 +968,20 @@ export function createAppStore(overrides: StoreOverrides = {}) {
           const next: Record<string, ChatRuntime> = { ...runtime };
           for (const [gid, r] of Object.entries(s.chats)) if (next[gid]) next[gid] = r;
           return { chats: next };
+        });
+      },
+
+      async loadOlder(groupId: string) {
+        const before = get().chats[groupId]?.olderBefore;
+        if (!before) return;
+        const rows = await db.listMessages(groupId, 100, before);
+        set(state => {
+          const chat = state.chats[groupId];
+          if (chat?.olderBefore !== before) return state;
+          const present = new Set(chat.messages.map(m => m.id));
+          const messages = [...rows.filter(m => !present.has(m.id)), ...chat.messages];
+          const olderBefore = rows.length === 100 ? db.messageKey(rows[0]) : undefined;
+          return { chats: { ...state.chats, [groupId]: { ...chat, messages, olderBefore } } };
         });
       },
 
@@ -987,8 +1063,11 @@ export function createAppStore(overrides: StoreOverrides = {}) {
         const r = get().chats[groupId];
         if (!r) throw new Error("chat not open");
 
-        if (text.length > CHUNK_CHARS) {
-          await sendChunked(r, text);
+        const parts = splitForRelay(text);
+        // A pasted protocol example is ordinary user text. Transport it as
+        // chunk data so receivers never execute it as a control message.
+        if (parts.length > 1 || isSignalMessage(text)) {
+          await sendChunked(r, text, parts);
           return;
         }
 
@@ -1016,16 +1095,15 @@ export function createAppStore(overrides: StoreOverrides = {}) {
           status: "sending",
           ackedBy: [],
         };
-        await db.appendMessage(stored);
-        upsertMessage(groupId, stored);
-        const entry = await addToOutbox(r, packet, JSON.stringify(packet), packet.nonce);
+        const entry = createEntry(r, packet, JSON.stringify(packet), packet.nonce);
+        await stageOutgoing(stored, [entry]);
         await sendEntry(entry);
       },
 
       retryMessage(groupId: string, messageId: string) {
         for (const e of outbox.values()) {
           if (e.groupId === groupId && e.messageId === messageId) {
-            enqueuePaced(() => sendEntry(e));
+            scheduleEntry(e);
           }
         }
         get().transport?.reconnectNow();
@@ -1045,6 +1123,8 @@ export function createAppStore(overrides: StoreOverrides = {}) {
       },
 
       async deleteChat(groupId: string) {
+        history.get(groupId)?.close();
+        history.delete(groupId);
         topicUnsubs.get(groupId)?.();
         topicUnsubs.delete(groupId);
         for (const [k, e] of outbox) if (e.groupId === groupId) outbox.delete(k);
@@ -1060,7 +1140,13 @@ export function createAppStore(overrides: StoreOverrides = {}) {
       wake,
 
       shutdown() {
+        for (const session of Object.values(get().rtcSessions)) {
+          session.pc?.close();
+          session.localStream?.getTracks().forEach(track => track.stop());
+        }
         shutDown = true;
+        for (const h of history.values()) h.close();
+        history.clear();
         if (pumpTimer) clearInterval(pumpTimer);
         if (helloDebounce) clearTimeout(helloDebounce);
         for (const t of ackTimers.values()) clearTimeout(t);
@@ -1101,22 +1187,26 @@ export function createAppStore(overrides: StoreOverrides = {}) {
         if (!r) throw new Error("chat not open");
         const sid = randomId();
         const localStream = await getMicStream();
-        const { pc, sendSig } = makePeer(groupId, sid, targetSlug, r.chat.mySlug);
-        localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
-        const offer = await pc.createOffer();
-        const session: RtcSession = {
-          id: sid,
-          groupId,
-          peerSlug: targetSlug,
-          direction: "out",
-          state: "ringing",
-          pc,
-          localStream,
-          remoteStream: null,
-          muted: false,
-        };
-        set((s) => ({ rtcSessions: { ...s.rtcSessions, [sid]: session } }));
-        sendSig("call", offer);
+        let peer: PeerConnection | undefined;
+        try {
+          const pc = makePeer(groupId, sid, targetSlug, r.chat.mySlug);
+          peer = pc;
+          localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+          const session: RtcSession = {
+            id: sid, groupId, peerSlug: targetSlug, direction: "out", state: "ringing",
+            pc, localStream, remoteStream: null, muted: false,
+          };
+          set(s => ({ rtcSessions: { ...s.rtcSessions, [sid]: session } }));
+          const offer = await pc.createOffer();
+          if (get().rtcSessions[sid]?.pc !== pc) return;
+          await sendEphemeral(groupId, JSON.stringify({ _q: "signal", type: "call",
+            sid, from: r.chat.mySlug, to: targetSlug, payload: offer }));
+        } catch (error) {
+          peer?.close();
+          localStream.getTracks().forEach(t => t.stop());
+          if (get().rtcSessions[sid]?.pc) get().endCall(sid);
+          throw error;
+        }
       },
 
       async answerCall(sessionId: string) {
@@ -1125,16 +1215,30 @@ export function createAppStore(overrides: StoreOverrides = {}) {
         const r = get().chats[session.groupId];
         if (!r) return;
         const localStream = await getMicStream();
-        const { pc, sendSig } = makePeer(session.groupId, sessionId, session.peerSlug, r.chat.mySlug);
-        localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
-        const answer = await pc.acceptOffer(session.offer);
-        set((s) => ({
-          rtcSessions: {
-            ...s.rtcSessions,
-            [sessionId]: { ...s.rtcSessions[sessionId], state: "connecting" as const, pc, localStream },
-          },
-        }));
-        sendSig("answer-sdp", answer);
+        const current = get().rtcSessions[sessionId];
+        if (current?.state !== "ringing" || current.pc) {
+          localStream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        let peer: PeerConnection | undefined;
+        try {
+          const pc = makePeer(session.groupId, sessionId, session.peerSlug, r.chat.mySlug);
+          peer = pc;
+          localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+          set(s => ({ rtcSessions: { ...s.rtcSessions, [sessionId]: {
+            ...current, state: "connecting", pc, localStream, pendingIce: [],
+          } } }));
+          for (const ice of current.pendingIce ?? []) void pc.addIceCandidate(ice);
+          const answer = await pc.acceptOffer(session.offer);
+          if (get().rtcSessions[sessionId]?.pc !== pc) return;
+          await sendEphemeral(session.groupId, JSON.stringify({ _q: "signal", type: "answer-sdp",
+            sid: sessionId, from: r.chat.mySlug, to: session.peerSlug, payload: answer }));
+        } catch (error) {
+          peer?.close();
+          localStream.getTracks().forEach(t => t.stop());
+          if (get().rtcSessions[sessionId]?.state !== "ended") get().endCall(sessionId);
+          throw error;
+        }
       },
 
       endCall(sessionId: string) {
@@ -1186,9 +1290,9 @@ export function createAppStore(overrides: StoreOverrides = {}) {
 
     // ================= duże wiadomości =================
 
-    async function sendChunked(r: ChatRuntime, text: string): Promise<void> {
+    async function sendChunked(r: ChatRuntime, text: string, parts: string[]): Promise<void> {
       const groupId = r.chat.groupId;
-      const n = Math.ceil(text.length / CHUNK_CHARS);
+      const n = parts.length;
       if (n > MAX_CHUNKS) throw new Error("wiadomość jest za duża");
       const cid = randomId();
       const ts = Date.now();
@@ -1205,13 +1309,11 @@ export function createAppStore(overrides: StoreOverrides = {}) {
         progress: { done: 0, total: n },
       };
       rememberNonce(r, msgId);
-      await db.appendMessage(stored);
-      upsertMessage(groupId, stored);
       // Najpierw WSZYSTKIE kawałki do skrzynki nadawczej, dopiero potem
       // wysyłka — inaczej status/progres liczyłby się z niepełnej listy.
       const entries: OutboxEntry[] = [];
       for (let i = 0; i < n; i++) {
-        const d = text.slice(i * CHUNK_CHARS, (i + 1) * CHUNK_CHARS);
+        const d = parts[i];
         const plaintext = controlText(r, "chunk", { id: cid, i, n, ts, d });
         const packet = encryptMessage({
           manifest: r.chat.manifest,
@@ -1221,9 +1323,10 @@ export function createAppStore(overrides: StoreOverrides = {}) {
           plaintext,
         });
         rememberNonce(r, packet.nonce);
-        entries.push(await addToOutbox(r, packet, JSON.stringify(packet), msgId));
+        entries.push(createEntry(r, packet, JSON.stringify(packet), msgId));
       }
-      for (const e of entries) enqueuePaced(() => sendEntry(e));
+      await stageOutgoing(stored, entries);
+      for (const e of entries) scheduleEntry(e);
     }
   });
 }

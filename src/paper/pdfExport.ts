@@ -1,45 +1,18 @@
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
 
-/**
- * Czeka aż wszystkie <img> w drzewie root będą faktycznie gotowe do
- * narysowania na canvasie. html2canvas po cichu zostawia broken-image
- * placeholdery dla obrazków, które jeszcze się nie załadowały — a nasze
- * QR generują się asynchronicznie przez useEffect w QrCode i przy kilku
- * sztukach na mobile potrafią nie zdążyć przed capture.
- *
- * Strategia:
- *  1) Dla każdego <img> czekaj aż src będzie ustawiony i nie pusty
- *     (krótki polling co 50ms — dataUrl jest setowany przez React state).
- *  2) Potem czekaj na load (lub od razu rezolwuj jeśli już complete).
- *  3) Twardy timeout, żeby pad jednego obrazka nie zawiesił całego eksportu.
- */
-async function waitForImages(root: HTMLElement, timeoutMs = 8000): Promise<void> {
-  const start = Date.now();
-  const imgs = Array.from(root.querySelectorAll("img"));
-  await Promise.all(
-    imgs.map(async (img) => {
-      // 1) poczekaj aż React zacommituje data URL do elementu
-      while (!img.src || img.src === "" || img.src === window.location.href) {
-        if (Date.now() - start > timeoutMs) return;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      // 2) jeśli już zdekodowany — gotowe
-      if (img.complete && img.naturalWidth > 0) return;
-      // 3) czekaj na load/error z timeoutem
-      await new Promise<void>((resolve) => {
-        const done = () => {
-          img.removeEventListener("load", done);
-          img.removeEventListener("error", done);
-          resolve();
-        };
-        img.addEventListener("load", done);
-        img.addEventListener("error", done);
-        const remaining = Math.max(0, timeoutMs - (Date.now() - start));
-        setTimeout(done, remaining);
-      });
-    }),
-  );
+/** QR elements appear asynchronously, after compression and image decoding. */
+export async function waitForPaperCodes(root: HTMLElement): Promise<void> {
+  const end = Date.now() + 8000;
+  while (Date.now() < end) {
+    const cards = Array.from(root.querySelectorAll("[data-paper-shard]"));
+    if (cards.length && cards.every(card => {
+      const qr = card.querySelector<HTMLImageElement>('img[alt="qr"]');
+      return qr?.complete && qr.naturalWidth > 0;
+    })) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error("Nie wszystkie kody QR są gotowe. Sprawdź podgląd kart i spróbuj ponownie.");
 }
 
 /**
@@ -60,7 +33,7 @@ export async function exportElementsToPdf(
   // Najpierw poczekaj na WSZYSTKIE obrazki we wszystkich stronach naraz —
   // QR generują się równolegle, więc czekanie hurtowe nie spowalnia, a
   // gwarantuje że żadna strona nie trafi do html2canvas z pustym <img>.
-  await Promise.all(pages.map((p) => waitForImages(p)));
+  await Promise.all(pages.map((p) => waitForPaperCodes(p)));
 
   for (let i = 0; i < pages.length; i++) {
     const canvas = await html2canvas(pages[i], {

@@ -9,20 +9,21 @@ Double-click to run:
 This starts a tiny local HTTP server (miniserve, bundled) on
 http://localhost:47821 and opens the app in your default browser.
 
-Everything runs locally in your browser. The app only talks to the
-Nostr relays you configure inside it. No telemetry, no phone home.
+Your keys and history are stored in the browser profile for this local
+address. Moving the ZIP to another computer copies the app. Import your
+paper shard on the new computer to join the same conversation.
 
-Why not just double-click the HTML file?
-----------------------------------------
-Modern browsers block camera access from file:// origins for security
-reasons. Since Quantum Chat's paper-key import relies on scanning a QR
-code with your camera, it needs to run over http(s). localhost counts
-as a secure context, so this portable bundle works end-to-end — camera
-included — without installing anything.
+For offline communication select Settings > Tylko LAN on both devices.
+Use a common Wi-Fi network or hotspot that allows clients to reach each
+other. Open the chat, select LAN and exchange the invitation and answer.
+A new session requires a fresh exchange after restarting. To recover
+history from another updated device with your shard, choose your own
+participant name when creating the LAN invitation.
 
-If you only need to send/receive text messages with a key you already
-have, you can alternatively use quantum-chat.html (single file), which
-works with a double-click but cannot scan QR codes.
+In internet mode Quantum can use Nostr relays, voice ICE servers and,
+on request, GIPHY. The single-file HTML starts in LAN mode in a fresh
+profile. If camera access is unavailable, paste the QR contents inside
+the local application.
 
 Stopping the app
 ----------------

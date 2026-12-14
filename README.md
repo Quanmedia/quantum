@@ -1,33 +1,26 @@
 # Quantum Chat
 
-P2P szyfrowany czat z **ceremonią papierowego klucza**. Bez serwerów, bez
-kont, bez numerów telefonu, bez tracking-u. Prosty czat tekstowy w duchu
-pierwotnego internetu.
+Szyfrowany komunikator z **ceremonią papierowego klucza**. Uczestnicy mogą korzystać z wymiennych przekaźników internetowych lub połączyć dwie kopie bezpośrednio w sieci lokalnej. Dołączenie wymaga skrawka. Konto na VPS-ie i numer telefonu są zbędne.
 
 > ⚠ kod amatorski, nie audytowany kryptograficznie. **nie używaj w sytuacjach,
 > gdzie od poufności zależy czyjeś życie**.
 
 ## Filozofia
 
-- **Zero serwerów do zaufania.** Aplikacja używa publicznych Nostr relayów
-  jako "głupich rur" — relay widzi tylko zaszyfrowane bloby z anonimowym
-  tagiem grupy. Możesz w każdej chwili podmienić listę relayów na swoje
-  własne lub na inne publiczne.
+- **Przekaźniki Nostr** przekazują zaszyfrowaną treść. Widzą połączenia IP, czas i rozmiar ruchu, identyfikator grupy i nazwy uczestników w nagłówku koperty. Operator może zapisać ten ruch. Tryb „Tylko LAN” pozwala zrezygnować z przekaźników.
 - **Wymiana kluczy offline.** Klucze są generowane lokalnie, drukowane na
   jednej kartce A4 z liniami do rozdarcia. Wymiana kluczy odbywa się
   fizycznie: spotykasz się, rozdzieracie kartkę, każdy bierze swój skrawek.
   Nigdy żaden klucz prywatny nie wędruje przez sieć.
 - **Skrawek = pełny dostęp.** Twój skrawek pozwala ci kryptograficznie
   autoryzować się jako jeden z N uczestników i odszyfrować wiadomości
-  pozostałych. Zniszczenie skrawka = bezpowrotna utrata dostępu.
+  pozostałych. Każda kopia skrawka lub zaimportowanego seeda zachowuje dostęp.
 - **PWA, brak store-ów.** Jeden kod, działa w przeglądarce na desktopie i
   mobilnie po dodaniu do ekranu. Żaden Apple/Google nie musi cię akceptować.
 
 ## Instalacja dla użytkowników
 
-Wszystkie artefakty są publikowane w jednym
-[rolling release](../../releases/tag/rolling) — aktualizowany przy każdym
-pushu na `main`. Możesz zweryfikować każdą paczkę przez `sha256sum -c SHA256SUMS`.
+Workflow wydania uruchamia się ręcznie. Opis [wydania rolling](../../releases/tag/rolling) wskazuje commit użyty do budowy opublikowanych paczek. Suma SHA-256 pozwala porównać pobrany plik z zaufanym wzorcem.
 
 ### 1. Wersja hostowana (najprostsze)
 
@@ -56,14 +49,9 @@ zewnętrznego internetu.
 
 Pobierz `quantum-chat.html` i kliknij dwa razy — otwiera się w
 przeglądarce jako `file://`. Cały kod aplikacji jest inline w jednym
-pliku. Szyfrowanie, pisanie wiadomości i łączenie się z Nostr relayami
-działa normalnie.
+pliku. W świeżym profilu lokalny HTML zaczyna w trybie „Tylko LAN”. W ustawieniach można włączyć publiczne przekaźniki. Jeśli kamera jest niedostępna, wybierz import skrawka i wklej zawartość QR. PWA, HTML i portable mogą mieć osobne magazyny kluczy i historii.
 
-⚠️ **Ograniczenie:** większość przeglądarek blokuje dostęp do kamery
-z `file://`. Oznacza to, że **nie zeskanujesz QR ze skrawka** z tej
-wersji — do pierwszego importu klucza użyj wersji hostowanej, portable
-lub Dockera. Dalsze rozmowy z już zaimportowanym kluczem śmiało w
-single-file.
+**Rozmowa bez WAN.** Na obu urządzeniach otwórz kopię, włącz „Tylko LAN” i zaimportuj odpowiedni skrawek. Połącz urządzenia z tym samym LAN lub hotspotem z dozwoloną komunikacją między klientami. W czacie wybierz **LAN**, wskaż rozmówcę i utwórz zaproszenie. Przekaż tekst drugiej osobie np. na nośniku. Druga osoba wczytuje kod i oddaje odpowiedź, którą wczytujesz u siebie. Po pojawieniu się potwierdzenia połączenia możesz wysyłać wiadomości. Wymiana kodów negocjuje jedno połączenie na czat. Po restarcie wymień nowe kody. Zdalne urządzenia bez osiągalnej trasy czekają na kolejne połączenie.
 
 ### 4. Docker (self-host)
 
@@ -161,7 +149,7 @@ deterministycznie wyprowadzona przez `blake2b(seed || "ed")` i `blake2b(seed || 
 
 Publikowany jako Nostr `kind 20000` (ephemeral), `tag ["t", topicHex]`,
 `content` = base64 z poniższego JSON-a, `pubkey` = świeżo wygenerowany per
-wiadomość (relay nie widzi powiązań nadawcy).
+wiadomość. Nagłówek koperty nadal zawiera slug nadawcy.
 
 ```json
 {
@@ -185,7 +173,7 @@ Algorytm szyfrowania:
 1. `K = randomBytes(32)`, `bodyNonce = randomBytes(24)`
 2. `ct = XChaCha20Poly1305(K, bodyNonce).encrypt(utf8(plaintext))`
 3. Generujemy świeżą efemeralną parę X25519
-4. Dla każdego odbiorcy `r ≠ sender`:
+4. Dla każdego uczestnika, włącznie z nadawcą:
    - `shared = x25519(eph.xPriv, r.xPub)`
    - `wrapKey = blake2b(shared || "quantum-wrap-v1", 32)`
    - `headerNonce = blake2b(ephX || r.xPub, 24)` (deterministyczny — wrapKey
@@ -212,15 +200,14 @@ nie ginęła, gdy odbiorca jest akurat offline albo zerwało mu połączenie:
   wysyła `hello`. Każdy, kto ma w skrzynce coś niepotwierdzonego dla tej
   osoby, dosyła ten sam pakiet (ten sam `nonce` → odbiorca deduplikuje) i
   odpowiada własnym `hello`, żeby druga strona też dosłała swoje zaległości.
-- **chunk.** Wiadomości > 16 000 znaków (pliki, głosówki) są dzielone na
+- **chunk.** Wiadomości przekraczające budżet 16 000 bajtów UTF-8 (pliki, głosówki) są dzielone na
   kawałki — publiczne relaye (strfry) odrzucają eventy > 64 KB, a szyfrowanie
   i kodowanie powiększają treść ~2,2×.
 - Wiadomość jest więc dostarczana, gdy **obie strony będą kiedykolwiek online
-  w tym samym czasie** (do 7 dni), a nie tylko w chwili wysłania. Nadal
+  w tym samym czasie** (przed wygaśnięciem skrzynki po 6,5 dnia), a nie tylko w chwili wysłania. Nadal
   żaden serwer niczego nie przechowuje — kopia czeka wyłącznie u nadawcy.
 
-Statusy w UI: `…` wysyłanie · `✓` przyjęte przez relay · `✓✓` potwierdzone
-przez wszystkich (w grupie `✓ 1/2` = potwierdziła część) · `⚠ nie wysłano`
+Statusy w UI: `…` wysyłanie · `✓` wysłano przez dostępne łącze · `✓✓` odbiór potwierdziło co najmniej jedno urządzenie każdego odbiorcy (w grupie `✓ 1/2` = potwierdziła część) · `⚠ nie wysłano`
 żaden relay nie przyjął — ponawiane automatycznie.
 
 Wiadomości sterujące mają postać `{"_q":"signal","to":"*","type":"ack"|"hello"|"chunk",...}`
@@ -239,7 +226,7 @@ aplikacji z tła (`visibilitychange`, `online`, `focus`).
 | Poufność treści | XChaCha20-Poly1305 z kluczem ephemeral, szyfrowanym ECDH per odbiorca |
 | Integralność | AEAD + Ed25519 podpis nadawcy nad blake2b kanonicznego JSON-a pakietu |
 | Autoryzacja | Slug nadawcy weryfikowany przez immutable manifest grupy |
-| Anonimowość nadawcy względem relayu | Świeży Nostr keypair per wiadomość |
+| Klucz publikacji Nostr | Świeży klucz dla każdej publikacji. Nagłówek wiadomości zawiera stałe nazwy uczestników. |
 | Anty-replay | Dedup `nonce` (w pamięci, zasiany historią) + walidacja świeżości `ts` (7 dni wstecz, 1 h w przód) |
 
 | Czego **nie** chronimy | Powód |
@@ -247,14 +234,14 @@ aplikacji z tła (`visibilitychange`, `online`, `focus`).
 | Metadanych czasowych | Relay widzi czas opublikowania pakietów z danego topicu |
 | Faktu komunikacji | Sam fakt subskrypcji topicu jest widoczny dla relayu |
 | Korelacji topicu między relayami | Globalny pasywny adwersarz może łączyć ten sam `topicHex` na wielu relayach |
-| Forward secrecy | Klucze są długoterminowe. Mitygacja: skrawek jest fizyczny, można go zniszczyć |
+| Forward secrecy | Przejęty długoterminowy seed umożliwia odszyfrowanie wcześniej zapisanych kopert |
 | Kompromitacji urządzenia | Malware na twoim laptopie ma dostęp do twojego seedu i historii (IndexedDB nie jest szyfrowane hasłem) |
 | Zniszczenia/zgubienia skrawka | To jest cecha, nie błąd: tracisz dostęp i nie ma żadnego "reset password" |
 
 ## Świadome ograniczenia MVP
 
 - **brak forward secrecy** — kompromitacja seeda = odszyfrowanie całej historii
-- **brak multi-device sync** — drugi import skrawka = tylko nowe wiadomości
+- **Historia na kilku urządzeniach** jest uzupełniana z osiągalnego urządzenia z tym samym skrawkiem i obsługą synchronizacji. Obie kopie muszą się spotkać. Drukowany skrawek sam nie zawiera historii; kopia z historią nie zastępuje niedoręczonej skrzynki nadawczej.
 - **brak przechowywania na serwerach** — kind 20000 jest ephemeral; niedoręczona
   wiadomość czeka w skrzynce nadawcy i dochodzi, gdy obie strony będą online
   w tym samym czasie (patrz „Niezawodne dostarczanie”). Jeśli nadawca skasuje
@@ -263,7 +250,7 @@ aplikacji z tła (`visibilitychange`, `online`, `focus`).
 - **brak push notifications** — wymagałyby FCM/APNs (Google/Apple)
 - **brak fingerprintów out-of-band** — można dodać w przyszłej wersji
 - **max 8 osób w grupie** — limit wielkości QR (powyżej kod staje się za gęsty do skanowania)
-- **kod amatorski, nie audytowany**
+- Wyniki przeglądu i granice weryfikacji opisuje [raport audytu](docs/AUDYT-2026-12.md).
 
 ## Testy
 
@@ -289,6 +276,7 @@ Pokrycie:
 ### E2E w przeglądarkach
 
 ```bash
+npx playwright install chromium
 npm run test:e2e         # build "./" (Docker/portable/IPFS) + 2 przeglądarki
 npm run test:e2e:pages   # build "/quantum/" (GitHub Pages)
 ```

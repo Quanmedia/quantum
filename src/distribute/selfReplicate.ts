@@ -494,7 +494,7 @@ export async function buildStandaloneHtml(
 
   // 8. Leave a breadcrumb so the exported file is identifiable.
   const marker = doc.createComment(
-    ` quantum-chat · self-replicated · ${new Date().toISOString()} · from ${location.href} · chunks=${sorted.length} `,
+    ` quantum-chat · self-replicated · ${new Date().toISOString()} · chunks=${sorted.length} `,
   );
   doc.documentElement.insertBefore(marker, doc.documentElement.firstChild);
 

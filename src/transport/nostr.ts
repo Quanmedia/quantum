@@ -5,6 +5,10 @@ import {
   type Event as NostrEvent,
 } from "nostr-tools/pure";
 import { bytesToB64, b64ToBytes, bytesToUtf8 } from "@/crypto/encoding";
+import { computeTopicId } from "@/crypto/manifest";
+import { historyTopicId } from "@/crypto/kdf";
+import type { ChatRuntime } from "@/state/store";
+import { LanLink, readLanCode } from "./lan";
 
 /**
  * Transport Nostr z własną pulą połączeń.
@@ -30,6 +34,7 @@ export type RelayState = "connecting" | "open" | "closed";
 
 export type RelayStatus = {
   url: string;
+  lanTopic?: string;
   connected: boolean;
   state: RelayState;
   /** Relay potwierdził (EOSE) aktualną subskrypcję — odbieramy na żywo. */
@@ -517,6 +522,10 @@ class RelayConnection {
 }
 
 export class NostrTransport {
+  private readonly lan = new Map<string, LanLink>();
+  private readonly lanHistory = new Map<string, LanLink>();
+  private wantedRelays: string[] = [];
+  lanOnly = false;
   private conns = new Map<string, RelayConnection>();
   private topics = new Map<string, Set<(e: IncomingEnvelope) => void>>();
   private seenEvents = new Set<string>();
@@ -531,11 +540,68 @@ export class NostrTransport {
     const { WebSocketImpl, ...rest } = options;
     this.opts = { ...DEFAULTS, ...rest };
     this.WS = WebSocketImpl ?? WebSocket;
+    this.lanOnly = typeof location !== "undefined" && location.protocol === "file:";
+    try {
+      const saved = localStorage.getItem("quantum.lanOnly");
+      if (saved !== null) this.lanOnly = saved === "1";
+    } catch { /* Storage restrictions can apply to file://. */ }
+    if (typeof window !== "undefined") window.addEventListener("storage", this.syncLanMode);
     this.setRelays(relays);
   }
 
+  setLanOnly(value: boolean) {
+    try { localStorage.setItem("quantum.lanOnly", value ? "1" : "0"); } catch { /* tab only */ }
+    this.lanOnly = value;
+    this.setRelays(this.wantedRelays);
+  }
+
+  private syncLanMode = (event: StorageEvent) => {
+    if (event.key !== "quantum.lanOnly") return;
+    this.lanOnly = event.newValue === "1";
+    this.setRelays(this.wantedRelays);
+  };
+
+  lanLink(topic: string) { return this.lan.get(topic); }
+
+  async pairLan(chat: ChatRuntime, target: string, raw?: string): Promise<string> {
+    const topic = computeTopicId(chat.chat.groupId);
+    if (this.closed || !this.topics.has(topic)) throw new Error("Otwórz ponownie rozmowę.");
+    const code = raw !== undefined ? readLanCode(raw, chat) : undefined;
+    const old = this.lan.get(topic);
+    if (code?.type === "answer") {
+      if (!old) throw new Error("Najpierw utwórz zaproszenie na tym urządzeniu.");
+      await old.finish(code);
+      return "";
+    }
+    if (old) throw new Error("Zakończ poprzednią sesję LAN.");
+    const peer = code?.from ?? target;
+    if (!chat.chat.manifest.participants.some(p => p.slug === peer)) throw new Error("Wybierz uczestnika.");
+    const url = "LAN @" + peer;
+    const historyTopic = peer === chat.chat.mySlug ? historyTopicId(chat.identity.seed, chat.chat.groupId) : undefined;
+    const link = new LanLink(chat, frame => {
+      const history = frame.startsWith("H");
+      const topicHex = history ? historyTopic : topic;
+      if (!topicHex) return;
+      const packetJson = history ? frame.slice(1) : frame;
+      for (const fn of this.topics.get(topicHex) ?? []) fn({ packetJson, topicHex, receivedAt: Date.now(), relay: url });
+    }, () => {
+      this.emitStatus();
+      this.emitSubscribed(url);
+    }, () => {
+      if (this.lan.get(topic) === link) this.lan.delete(topic);
+      if (historyTopic && this.lanHistory.get(historyTopic) === link) this.lanHistory.delete(historyTopic);
+      this.emitStatus();
+    }, peer, code);
+    this.lan.set(topic, link);
+    if (historyTopic) this.lanHistory.set(historyTopic, link);
+    this.emitStatus();
+    try { return await link.makeCode(code); }
+    catch (error) { link.close(); throw error; }
+  }
+
   setRelays(relays: string[]): void {
-    const wanted = new Set(relays.map(normalizeRelayUrl).filter((u): u is string => !!u));
+    this.wantedRelays = relays;
+    const wanted = new Set((this.lanOnly ? [] : relays).map(normalizeRelayUrl).filter((u): u is string => !!u));
     for (const [url, c] of this.conns) {
       if (!wanted.has(url)) {
         c.close();
@@ -557,11 +623,17 @@ export class NostrTransport {
   }
 
   getStatus(): RelayStatus[] {
-    return [...this.conns.values()].map((c) => c.status());
+    const result = [...this.conns.values()].map((c) => c.status());
+    for (const [lanTopic, link] of this.lan) result.push({
+      url: "LAN @" + link.target, lanTopic, connected: link.open, subscribed: link.open,
+      state: link.open ? "open" : "connecting", attempts: 0,
+    });
+    return result;
   }
 
   connectedCount(): number {
     let n = 0;
+    for (const link of this.lan.values()) if (link.open) n++;
     for (const c of this.conns.values()) if (c.state === "open") n++;
     return n;
   }
@@ -598,8 +670,16 @@ export class NostrTransport {
 
   async publish(topicHex: string, packetJson: string): Promise<PublishResult> {
     if (this.closed) throw new Error("transport closed");
-    const conns = [...this.conns.values()];
-    if (conns.length === 0) throw new Error("no relays configured");
+    const conns = this.lanOnly ? [] : [...this.conns.values()];
+    const historyLink = this.lanHistory.get(topicHex);
+    const link = historyLink ?? this.lan.get(topicHex);
+    let direct = false;
+    if (link?.open) {
+      try { link.send(historyLink ? "H" + packetJson : packetJson); direct = true; }
+      catch (error) { if (!conns.length) throw error; }
+    }
+    if (!conns.length && direct) return { ok: ["LAN"], failed: [] };
+    if (!conns.length) throw new Error("brak dostępnego łącza");
     const sk = generateSecretKey();
     const event = finalizeEvent(
       {
@@ -627,6 +707,7 @@ export class NostrTransport {
       ),
     );
     try {
+      if (direct) attempts.push(Promise.resolve().then(() => { result.ok.push("LAN"); }));
       await Promise.any(attempts);
       return { ok: [...result.ok], failed: [...result.failed] };
     } catch {
@@ -653,6 +734,7 @@ export class NostrTransport {
       if (!s) return;
       s.delete(onEvent);
       if (s.size === 0) {
+        this.lan.get(topicHex)?.close();
         this.topics.delete(topicHex);
         this.resubscribeAll();
       }
@@ -660,7 +742,9 @@ export class NostrTransport {
   }
 
   close(): void {
+    if (typeof window !== "undefined") window.removeEventListener("storage", this.syncLanMode);
     this.closed = true;
+    for (const link of this.lan.values()) link.close();
     for (const c of this.conns.values()) c.close();
     this.conns.clear();
     this.topics.clear();

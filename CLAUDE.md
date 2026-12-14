@@ -5,17 +5,14 @@
 **Live branch = `claude/p2p-encrypted-chat-app-E7mPX`** (also the default
 branch on origin / HEAD).
 
-This is the *only* branch that auto-deploys. `release.yml` triggers on
-`main` and `claude/p2p-encrypted-chat-app-E7mPX`; `main` doesn't exist yet,
-so in practice everything ships through the latter. It is what's served at
-<https://quanmedia.github.io/quantum/>.
+The release workflow currently uses `workflow_dispatch`. A push alone does not publish to GitHub Pages or update release archives. See `.github/workflows/release.yml`.
 
 **When shipping any change the user wants live:**
 
 1. Land the work on whatever task branch you've been given
 2. Fast-forward / merge it onto `claude/p2p-encrypted-chat-app-E7mPX`
 3. `git push -u origin claude/p2p-encrypted-chat-app-E7mPX`
-4. The release workflow will build + deploy to Pages automatically
+4. When publication is authorized, manually dispatch the release workflow for the intended commit
 
 There is no `main` — the default branch is the deploy branch. Do not push
 to any other branch expecting it to go live.

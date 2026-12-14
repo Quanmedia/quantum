@@ -1,5 +1,5 @@
 import { blake2b } from "@noble/hashes/blake2b";
-import { utf8ToBytes } from "./encoding";
+import { bytesToHex, utf8ToBytes } from "./encoding";
 
 /**
  * Wąski wrapper na blake2b używany jako KDF do wyprowadzenia klucza
@@ -12,4 +12,8 @@ export function kdf(shared: Uint8Array, info: string, length = 32): Uint8Array {
   data.set(shared, 0);
   data.set(infoBytes, shared.length);
   return blake2b(data, { dkLen: length });
+}
+
+export function historyTopicId(seed: Uint8Array, groupId: string): string {
+  return bytesToHex(kdf(seed, "quantum-history-topic-v1:" + groupId, 16));
 }

@@ -1,4 +1,4 @@
-import { get, set, del, keys, getMany, createStore, type UseStore } from "idb-keyval";
+import { get, set, setMany, del, keys, getMany, createStore, type UseStore } from "idb-keyval";
 import type { GroupManifest } from "@/crypto/manifest";
 
 export type StoredChat = {
@@ -56,6 +56,7 @@ export type OutboxEntry = {
 
 /** Kawałek dużej wiadomości (plik/głosówka) odebrany od nadawcy. */
 export type StoredChunk = {
+  nonce?: string; // older stored parts have no receipt id
   groupId: string;
   cid: string;
   i: number;
@@ -130,14 +131,64 @@ export function createDb(prefix = "quantum") {
     async appendMessage(m: StoredMessage): Promise<void> {
       await set(messageKey(m), m, s().messages);
     },
-    async listMessages(groupId: string, limit = 1000): Promise<StoredMessage[]> {
-      const matching = (await keysWithPrefix(s().messages, groupId + ":")).sort();
-      const slice = matching.slice(-limit);
-      const vals = await getMany<StoredMessage>(slice, s().messages);
-      return vals.filter((v): v is StoredMessage => !!v);
+    async listMessages(groupId: string, limit = 1000, before?: string): Promise<StoredMessage[]> {
+      const prefix = groupId + ":";
+      const range = IDBKeyRange.bound(prefix, before ?? (prefix + "\uffff"), true, true);
+      return s().messages("readonly", store => new Promise<StoredMessage[]>((resolve, reject) => {
+        const rows: StoredMessage[] = [];
+        const request = store.openCursor(range, "prev");
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor || rows.length >= limit) { resolve(rows.reverse()); return; }
+          rows.push(cursor.value as StoredMessage);
+          cursor.continue();
+        };
+        request.onerror = () => reject(request.error);
+      }));
     },
 
+    async insertHistoryMessage(m: StoredMessage): Promise<boolean> {
+      // The live receive path or another tab can write the same record during a pull.
+      return s().messages("readwrite", store => new Promise<boolean>((resolve, reject) => {
+        let added = false;
+        const key = messageKey(m);
+        const exists = store.count(key);
+        exists.onsuccess = () => {
+          if (!exists.result) {
+            store.add(m, key);
+            added = true;
+          }
+        };
+        store.transaction.oncomplete = () => resolve(added);
+        store.transaction.onabort = store.transaction.onerror = () => reject(store.transaction.error);
+      }));
+    },
+    async messageKeys(groupId: string, after = "", limit = 64): Promise<string[]> {
+      const prefix = groupId + ":";
+      if (after && !after.startsWith(prefix)) throw new Error("invalid history cursor");
+      const range = IDBKeyRange.bound(after || prefix, prefix + "\uffff", true);
+      return s().messages("readonly", store => new Promise<string[]>((resolve, reject) => {
+        const request = store.getAllKeys(range, limit);
+        request.onsuccess = () => resolve(request.result as string[]);
+        request.onerror = () => reject(request.error);
+      }));
+    },
+    async readMessage(key: string): Promise<StoredMessage | undefined> {
+      return get(key, s().messages);
+    },
     // ---------- outbox ----------
+    async stageOutgoing(message: StoredMessage, entries: OutboxEntry[]): Promise<void> {
+      const batch: [string, StoredMessage | OutboxEntry][] = entries.map(e => [e.key, e]);
+      batch.push([message.groupId + ":stage:" + message.id, message]);
+      await setMany(batch, s().outbox);
+    },
+    async clearStage(message: StoredMessage) {
+      await del(message.groupId + ":stage:" + message.id, s().outbox);
+    },
+    async stagedMessages(): Promise<StoredMessage[]> {
+      const markers = (await keys(s().outbox)).filter(k => typeof k === "string" && k.includes(":stage:"));
+      return (await getMany<StoredMessage>(markers, s().outbox)).filter((m): m is StoredMessage => !!m);
+    },
     async putOutbox(e: OutboxEntry): Promise<void> {
       await set(e.key, e, s().outbox);
     },
@@ -145,7 +196,7 @@ export function createDb(prefix = "quantum") {
       await del(key, s().outbox);
     },
     async listOutbox(): Promise<OutboxEntry[]> {
-      const ks = (await keys(s().outbox)) as string[];
+      const ks = (await keys(s().outbox)).filter(k => typeof k === "string" && !k.includes(":stage:"));
       const vals = await getMany<OutboxEntry>(ks, s().outbox);
       return vals.filter((v): v is OutboxEntry => !!v);
     },

@@ -3,19 +3,12 @@
 // które w tym środowisku są nieosiągalne — jak "martwe" relaye w praktyce.
 //
 //   npm run build && node e2e/delivery.e2e.mjs
-import { createRequire } from "node:module";
+import { chromium } from "playwright";
 import { spawn, execFileSync } from "node:child_process";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { TestRelay } from "../scripts/test-relay.mjs";
-
-const require = createRequire(import.meta.url);
-let playwright;
-try {
-  playwright = require("playwright");
-} catch {
-  playwright = require("/opt/node-tools/node_modules/playwright");
-}
-const { chromium } = playwright;
 
 const PORT = 4173;
 const RELAY_PORT = 7777;
@@ -59,7 +52,11 @@ async function waitHttp(url, timeoutMs = 20000) {
 const relay = await new TestRelay({ port: RELAY_PORT, maxMessageBytes: 64 * 1024 }).start();
 let relayRef = relay;
 // bezpośrednio vite.js (nie npx), żeby kill() zabił właściwy proces
-const preview = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--port", String(PORT), "--strictPort", "--host", "127.0.0.1"], {
+const preview = process.env.E2E_PORTABLE
+  ? spawn(resolve(process.env.E2E_PORTABLE, "miniserve.exe"),
+    ["--port", String(PORT), "--interfaces", "127.0.0.1", "--index", "index.html", "--spa", "."],
+    { cwd: process.env.E2E_PORTABLE, stdio: "ignore" })
+  : spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--port", String(PORT), "--strictPort", "--host", "127.0.0.1", "--outDir", process.env.E2E_DIST || "dist"], {
   stdio: "ignore",
   env: { ...process.env, ...(PAGES ? { VITE_BASE_URL: "/quantum/" } : {}) },
 });
@@ -79,7 +76,7 @@ process.on("uncaughtException", (e) => {
 await waitHttp(BASE);
 
 const gen = JSON.parse(
-  execFileSync("npx", ["vite-node", "e2e/gen-shards.ts", BASE, `ws://127.0.0.1:${RELAY_PORT}`, "alice", "bob"], {
+  execFileSync(process.execPath, ["node_modules/vite-node/vite-node.mjs", "e2e/gen-shards.ts", BASE, `ws://127.0.0.1:${RELAY_PORT}`, "alice", "bob"], {
     encoding: "utf8",
   })
     .trim()
@@ -88,12 +85,16 @@ const gen = JSON.parse(
 );
 const gid = gen.groupId;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH,
+  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+});
 const ctxA = await browser.newContext();
 const ctxB = await browser.newContext();
 
 async function open(ctx, url) {
   const page = await ctx.newPage();
+  await page.routeWebSocket(/^wss:\/\//, (socket) => socket.close());
   page.on("dialog", (d) => d.accept());
   page.on("pageerror", (e) => console.log("  [pageerror]", e.message));
   await page.goto(url);
@@ -203,6 +204,71 @@ await step("seria 20 wiadomości bez strat i w kolejności", async () => {
   const order = await pageB.locator("text=/^seria \\d+$/").allTextContents();
   const nums = order.map((t) => Number(t.split(" ")[1]));
   if (nums.join() !== [...Array(20).keys()].join()) throw new Error("kolejność: " + nums.join());
+});
+
+await step("trzecia instalacja tego samego skrawka odzyskuje wiadomości z obu kierunków", async () => {
+  const secondAlice = await browser.newContext();
+  try {
+    const other = await open(secondAlice, gen.urls.alice);
+    await other.waitForURL(/\/chat\//);
+    await expectText(other, "hej alice", 25000);
+    await expectText(other, "hej bob");
+    await send(other, "z drugiego urządzenia");
+    await expectText(pageA, "z drugiego urządzenia");
+    await expectText(pageB, "z drugiego urządzenia");
+    await expectStatus(other, "z drugiego urządzenia", "✓✓");
+  } finally {
+    await secondAlice.close();
+  }
+});
+
+await step("głosówka nagrana w przeglądarce daje się odtworzyć u rozmówcy", async () => {
+  await pageA.getByRole("button", { name: "MIC", exact: true }).click();
+  const stop = pageA.getByRole("button", { name: "STOP", exact: true });
+  await stop.waitFor();
+  await sleep(1400);
+  await stop.click();
+  await pageB.getByRole("button", { name: "Odtwórz głosówkę" }).last().click();
+  await pageB.waitForFunction(() => Array.from(document.querySelectorAll("audio")).some(a => a.currentTime > 0));
+});
+
+await step("PWA po zamknięciu otwiera zapisaną rozmowę bez hostingu i WAN", async () => {
+  await pageB.waitForFunction(async () => !!(await navigator.serviceWorker.getRegistration())?.active, undefined, { timeout: 20000 });
+  await pageB.reload();
+  await pageB.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await pageB.close();
+  await ctxB.setOffline(true);
+  try {
+    pageB = await open(ctxB, BASE + R + "chat/" + gid);
+    await expectText(pageB, "hej bob");
+  } finally { await ctxB.setOffline(false); }
+});
+
+await step("eksport działającej aplikacji otwiera się jako lokalny HTML bez internetu", async () => {
+  const page = await open(ctxA, BASE + R + "distribute");
+  const downloaded = page.waitForEvent("download", { timeout: 15000 });
+  await page.getByRole("button", { name: "eksportuj tę aplikację jako .html" }).click();
+  const file = resolve(OUT, "exported.html");
+  await (await downloaded).saveAs(file);
+  await page.close();
+  const offline = await browser.newContext({ offline: true });
+  try {
+    const copy = await open(offline, pathToFileURL(file).href);
+    await copy.getByRole("link", { name: "chats", exact: true }).waitFor();
+    await copy.goto(pathToFileURL(file).href + "#/new");
+    await copy.getByRole("button", { name: "dalej →" }).click();
+    await copy.getByRole("button", { name: "generuj klucze →" }).click();
+    await copy.waitForFunction(() => {
+      const codes = [...document.querySelectorAll('img[alt="qr"]')];
+      return codes.length === 2 && codes.every(q => q.complete && q.naturalWidth > 0);
+    });
+    const [download] = await Promise.all([
+      copy.waitForEvent("download", { timeout: 20000 }),
+      copy.getByRole("button", { name: "↓ eksport PDF" }).click(),
+    ]);
+    const path = await download.path();
+    if (!path || readFileSync(path).subarray(0, 5).toString() !== "%PDF-") throw Error("Brak PDF");
+  } finally { await offline.close(); }
 });
 
 try {

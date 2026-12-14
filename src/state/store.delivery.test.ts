@@ -59,9 +59,9 @@ async function startRelay(opts: Record<string, unknown> = {}) {
   return r;
 }
 
-async function makeUser(relayUrl: string, dbPrefix?: string) {
+async function makeUser(relayUrl: string, dbPrefix?: string, database?: ReturnType<typeof createDb>) {
   const prefix = dbPrefix ?? `t${Date.now()}-${dbCounter++}`;
-  const db = createDb(prefix);
+  const db = database ?? createDb(prefix);
   await db.saveSettings({ globalRelays: [relayUrl] });
   const store = createAppStore({
     db,
@@ -94,6 +94,136 @@ afterEach(async () => {
 });
 
 describe("dostarczanie wiadomości (store + transport + relay)", () => {
+  it("uzupełnia historię drugiej instalacji tego samego skrawka po ACK i restarcie", async () => {
+    const relay = await startRelay({ maxMessageBytes: 64 * 1024 });
+    const { shard } = group(["alice", "bob"], relay.url);
+    const a = await makeUser(relay.url);
+    const b = await makeUser(relay.url);
+    const gid = await a.store.getState().importShard(shard("alice"));
+    await b.store.getState().importShard(shard("bob"));
+    const long = "żółć🎵".repeat(4_000);
+    await a.store.getState().sendMessage(gid, "pierwsza");
+    await b.store.getState().sendMessage(gid, long);
+    await waitFor(() => statusOf(a.store, gid, "pierwsza") === "delivered");
+    await waitFor(() => statusOf(b.store, gid, long) === "delivered", 8000);
+    b.store.getState().shutdown();
+    a.store.getState().shutdown();
+
+    const second = await makeUser(relay.url);
+    await second.store.getState().importShard(shard("alice"));
+    await makeUser(relay.url, a.prefix);
+    await waitFor(() => texts(second.store, gid).length === 2, 8000, "sync own archive");
+    expect(texts(second.store, gid)).toEqual(expect.arrayContaining(["pierwsza", long]));
+    expect(msgs(second.store, gid).find(m => m.text === long)?.direction).toBe("in");
+    expect(relay.stats.rejected).toBe(0);
+  });
+
+  it("nie potwierdza tekstu, którego nie zapisała baza odbiorcy", async () => {
+    const relay = await startRelay();
+    const { shard } = group(["alice", "bob"], relay.url);
+    const database = createDb("quota-test");
+    let full = true;
+    const flaky = { ...database, appendMessage: async (m: Parameters<typeof database.appendMessage>[0]) => {
+      if (full) throw Error("quota");
+      await database.appendMessage(m);
+    } };
+    const a = await makeUser(relay.url);
+    const b = await makeUser(relay.url, "quota-test", flaky);
+    const gid = await a.store.getState().importShard(shard("alice"));
+    await b.store.getState().importShard(shard("bob"));
+    await waitFor(() => relay.subscriptionCount() >= 2);
+    await a.store.getState().sendMessage(gid, "zapis");
+    await sleep(600);
+    expect(statusOf(a.store, gid, "zapis")).toBe("sent");
+    full = false;
+    a.store.getState().retryMessage(gid, msgs(a.store, gid)[0].id);
+    await waitFor(() => statusOf(a.store, gid, "zapis") === "delivered");
+    expect((await database.listMessages(gid)).map(m => m.text)).toEqual(["zapis"]);
+  });
+
+  it("traktuje wklejony przykład sygnalizacji jak zwykły tekst", async () => {
+    const relay = await startRelay();
+    const { shard } = group(["alice", "bob"], relay.url);
+    const a = await makeUser(relay.url);
+    const b = await makeUser(relay.url);
+    const gid = await a.store.getState().importShard(shard("alice"));
+    await b.store.getState().importShard(shard("bob"));
+    const text = '{"_q":"signal","sid":"example","from":"alice","to":"bob","type":"call","payload":{}}';
+    await a.store.getState().sendMessage(gid, text);
+    await waitFor(() => statusOf(a.store, gid, text) === "delivered");
+    expect(texts(b.store, gid)).toEqual([text]);
+    expect(b.store.getState().rtcSessions).toEqual({});
+  });
+
+  it("dwie niekompletne kopie pliku nie składają się na fałszywe potwierdzenie", async () => {
+    const relay = await startRelay();
+    const { shard } = group(["alice", "bob"], relay.url);
+    const a = await makeUser(relay.url);
+    const gid = await a.store.getState().importShard(shard("alice"));
+    let recover = false;
+    for (let device = 0; device < 2; device++) {
+      const db = createDb("parts-test-" + device);
+      const b = await makeUser(relay.url, undefined, { ...db, putChunk: async c => {
+        if (!recover && c.i % 2 !== device) throw Error("quota");
+        await db.putChunk(c);
+      } });
+      await b.store.getState().importShard(shard("bob"));
+    }
+    await waitFor(() => relay.subscriptionCount() >= 3);
+    const text = "m".repeat(CHUNK_CHARS * 2 + 1);
+    await a.store.getState().sendMessage(gid, text);
+    await sleep(600);
+    expect(statusOf(a.store, gid, text)).toBe("sent");
+    recover = true;
+    a.store.getState().retryMessage(gid, msgs(a.store, gid)[0].id);
+    await waitFor(() => statusOf(a.store, gid, text) === "delivered");
+  });
+
+  it("uzupełnia starszy wpis między stronami archiwum z identycznym czasem wiadomości", async () => {
+    const relay = await startRelay();
+    const { shard } = group(["alice", "bob"], relay.url);
+    const first = await makeUser(relay.url);
+    const gid = await first.store.getState().importShard(shard("alice"));
+    const archive = createDb(first.prefix);
+    first.store.getState().shutdown();
+    const second = await makeUser(relay.url);
+    await second.store.getState().importShard(shard("alice"));
+    const partial = createDb(second.prefix);
+    second.store.getState().shutdown();
+    const ts = Date.now() - 10 * 86400_000;
+    for (let i = 0; i < 68; i++) {
+      const row = { groupId: gid, id: i.toString(16).padStart(32, "0"), fromSlug: "bob",
+        ts, direction: "in" as const, text: "wiadomość " + i };
+      await archive.appendMessage(row);
+      if (i !== 64) await partial.appendMessage(row);
+    }
+    const restored = await makeUser(relay.url, second.prefix);
+    await makeUser(relay.url, first.prefix);
+    await waitFor(() => texts(restored.store, gid).length === 68);
+    expect((await partial.listMessages(gid)).map(m => m.text)).toContain("wiadomość 64");
+  });
+
+  it("wznawia zapis historii po przerwaniu między transakcjami nadawcy", async () => {
+    const relay = await startRelay();
+    const { shard } = group(["alice", "bob"], relay.url);
+    const prefix = "stage-restart";
+    const db = createDb(prefix);
+    const a = await makeUser(relay.url, prefix, {
+      ...db, insertHistoryMessage: async () => { throw Error("disk full"); },
+      appendMessage: async () => { throw Error("disk full"); },
+    });
+    const gid = await a.store.getState().importShard(shard("alice"));
+    await a.store.getState().sendMessage(gid, "zapis po restarcie");
+    a.store.getState().shutdown();
+    expect(await db.listMessages(gid)).toHaveLength(0);
+    expect(await db.stagedMessages()).toHaveLength(1);
+    const recovered = await makeUser(relay.url, prefix);
+    expect(texts(recovered.store, gid)).toEqual(["zapis po restarcie"]);
+    expect(await db.stagedMessages()).toHaveLength(0);
+    const b = await makeUser(relay.url);
+    await b.store.getState().importShard(shard("bob"));
+    await waitFor(() => statusOf(recovered.store, gid, "zapis po restarcie") === "delivered");
+  });
   it("wiadomość dochodzi i nadawca widzi potwierdzenie doręczenia (✓✓)", async () => {
     const relay = await startRelay();
     const { shard } = group(["alice", "bob"], relay.url);
@@ -267,6 +397,23 @@ describe("dostarczanie wiadomości (store + transport + relay)", () => {
 });
 
 describe("import skrawka", () => {
+  it("odczytuje poprzednią stronę historii po restarcie także przy równych znacznikach czasu", async () => {
+    const relay = await startRelay();
+    const { shard } = group(["alice", "bob"], relay.url);
+    const first = await makeUser(relay.url);
+    const gid = await first.store.getState().importShard(shard("alice"));
+    first.store.getState().shutdown();
+    const db = createDb(first.prefix);
+    const ts = Date.now();
+    await Promise.all(Array.from({ length: 505 }, (_, i) =>
+      db.appendMessage({ groupId: gid, fromSlug: "bob", direction: "in", text: "historia", ts, id: String(i).padStart(4, "0") })
+    ));
+    const second = await makeUser(relay.url, first.prefix);
+    expect(msgs(second.store, gid)).toHaveLength(500);
+    await second.store.getState().loadOlder(gid);
+    expect(new Set(msgs(second.store, gid).map(m => m.id)).size).toBe(505);
+    expect(second.store.getState().chats[gid].olderBefore).toBeUndefined();
+  });
   it("odrzuca spreparowany seed i nie psuje bazy", async () => {
     const relay = await startRelay();
     const { shard } = group(["alice", "bob"], relay.url);
