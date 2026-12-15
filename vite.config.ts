@@ -66,6 +66,9 @@ export default defineConfig({
             workbox: {
               globPatterns: ["**/*.{js,css,html,png,svg,webmanifest,ico}"],
               navigateFallback: "index.html",
+              // Pliki do pobrania (np. /pobierz/quantum-chat.html na hostingu) nie mogą
+              // dostać powłoki aplikacji z service workera zamiast samego pliku.
+              navigateFallbackDenylist: [/\/pobierz(\/|$)/],
             },
           }),
         ]),
